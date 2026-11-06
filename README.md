@@ -66,3 +66,5 @@ python3 script/probe_app_server.py --proxy
 ```
 
 真实采样、UI 验证与性能边界见 [docs/validation.md](docs/validation.md)，协议研究见 [docs/protocol.md](docs/protocol.md)。长时间休眠与连续多日运行仍需要实际时间观察；测试不会声称替代这些实机条件。当前构建是本机开发签名，没有进行 Developer ID 公证或发布。
+
+菜单栏 OpenAI 矢量标志取自 [CodexBar](https://github.com/steipete/CodexBar/blob/main/Sources/CodexBar/Resources/ProviderIcon-codex.svg)，裁去外侧留白后作为 macOS 模板图像使用；许可见 [CodexBar-LICENSE.txt](docs/CodexBar-LICENSE.txt)。

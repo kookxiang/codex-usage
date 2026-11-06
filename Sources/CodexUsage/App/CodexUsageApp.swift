@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import Combine
+import CodexUsageCore
 
 @main struct CodexUsageApp {
     @MainActor static func main() {
@@ -24,7 +25,10 @@ import Combine
         status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         status.button?.target = self; status.button?.action = #selector(toggle)
         status.button?.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
-        status.button?.title = "◉ —%"; status.button?.toolTip = "Codex 额度"
+        status.button?.image = MenuBarIcon.image
+        status.button?.imagePosition = .imageLeading
+        status.button?.imageScaling = .scaleProportionallyDown
+        status.button?.title = " —%"; status.button?.toolTip = "Codex 额度"
         popover.behavior = .transient; popover.animates = true
         popover.appearance = NSAppearance(named: .darkAqua)
         let height = (NSScreen.main?.visibleFrame.height ?? 800) - 45
@@ -36,7 +40,7 @@ import Combine
         popover.contentViewController = host; popover.contentSize = NSSize(width: 360, height: 500)
         cancellable = model.$quotas.sink { [weak self] quotas in
             let quota = quotas.first
-            self?.status.button?.title = "◉ " + (quota?.remainingPercent.map { "\(Int($0.rounded()))%" } ?? "—%")
+            self?.status.button?.title = " " + (quota?.remainingPercent.map { "\(Int($0.rounded()))%" } ?? "—%")
             self?.status.button?.toolTip = quota.map { "Codex · \($0.title)" } ?? "Codex 额度"
         }
         observers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in Task { @MainActor in self?.model.wake() } })
