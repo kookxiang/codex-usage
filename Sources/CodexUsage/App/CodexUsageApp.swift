@@ -1,0 +1,52 @@
+import AppKit
+import SwiftUI
+import Combine
+
+@main struct CodexUsageApp {
+    @MainActor static func main() {
+        let app = NSApplication.shared
+        let delegate = AppDelegate()
+        app.delegate = delegate
+        app.setActivationPolicy(.accessory)
+        withExtendedLifetime(delegate) { app.run() }
+    }
+}
+@MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
+    private var status: NSStatusItem!
+    private let popover = NSPopover()
+    private var model: UsageModel!
+    private var cancellable: AnyCancellable?
+    private var observers: [NSObjectProtocol] = []
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        let peers = NSRunningApplication.runningApplications(withBundleIdentifier: "com.kookxiang.CodexUsage")
+        if peers.contains(where: { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier }) { NSApp.terminate(nil); return }
+        model = UsageModel()
+        status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        status.button?.target = self; status.button?.action = #selector(toggle)
+        status.button?.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+        status.button?.title = "◉ —%"; status.button?.toolTip = "Codex 额度"
+        popover.behavior = .transient; popover.animates = true
+        popover.appearance = NSAppearance(named: .darkAqua)
+        let height = (NSScreen.main?.visibleFrame.height ?? 800) - 45
+        let root = ContentView(model: model, maxHeight: height) { [weak self] height in
+            self?.popover.contentSize = NSSize(width: 360, height: height)
+        }
+        let host = NSHostingController(rootView: root)
+        host.sizingOptions = [.preferredContentSize]
+        popover.contentViewController = host; popover.contentSize = NSSize(width: 360, height: 500)
+        cancellable = model.$quotas.sink { [weak self] quotas in
+            let quota = quotas.first
+            self?.status.button?.title = "◉ " + (quota?.remainingPercent.map { "\(Int($0.rounded()))%" } ?? "—%")
+            self?.status.button?.toolTip = quota.map { "Codex · \($0.title)" } ?? "Codex 额度"
+        }
+        observers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in Task { @MainActor in self?.model.wake() } })
+        observers.append(NotificationCenter.default.addObserver(forName: NSNotification.Name.NSSystemTimeZoneDidChange, object: nil, queue: .main) { [weak self] _ in Task { @MainActor in self?.model.wake() } })
+        if ProcessInfo.processInfo.arguments.contains("--show") { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.toggle() } }
+    }
+    @objc private func toggle() {
+        guard let button = status.button else { return }
+        if popover.isShown { popover.performClose(nil) }
+        else { NSApp.activate(ignoringOtherApps: true); popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY); popover.contentViewController?.view.window?.makeKey() }
+    }
+    func applicationWillTerminate(_ notification: Notification) { model?.stop() }
+}

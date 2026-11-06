@@ -1,0 +1,85 @@
+import SwiftUI
+import Charts
+import CodexUsageCore
+
+struct TokenChartView: View {
+    let days: [TokenDay]
+    let serverDays: [ServerDay]
+    let scanning: Bool
+    @State private var selected: Date?
+    @State private var hovered: Date?
+    private var serverScope: Bool { !serverDays.isEmpty }
+    private let cyan = Color(red: 0.04, green: 0.79, blue: 0.84)
+    private var displayedDays: [TokenDay] {
+        guard serverScope else { return days }
+        let format = DateFormatter(); format.dateFormat = "yyyy-MM-dd"; format.locale = Locale(identifier: "en_US_POSIX")
+        let map = Dictionary(serverDays.map { ($0.startDate, $0.tokens) }, uniquingKeysWith: { _, b in b })
+        return days.map { day in var d = day; d.counts = TokenCounts(["total_tokens": map[format.string(from: day.date)] ?? 0]); return d }
+    }
+    private var activeDay: TokenDay? { displayedDays.first { $0.date == selected } }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text(selected.map(UsageFormat.day) ?? "近 30 天").font(.system(size: 16, weight: .semibold))
+                Spacer()
+                if let hovered, let day = displayedDays.first(where: { $0.date == hovered }) {
+                    Text("\(UsageFormat.day(hovered)) · \(UsageFormat.tokens(day.counts.total))")
+                        .foregroundStyle(.secondary).font(.system(size: 12)).lineLimit(1)
+                } else {
+                    Text(UsageFormat.tokens(activeDay?.counts.total ?? displayedDays.reduce(0) { $0 + $1.counts.total }))
+                        .foregroundStyle(.secondary).font(.system(size: 16))
+                }
+            }
+            Chart(displayedDays) { day in
+                BarMark(x: .value("日期", day.date, unit: .day), y: .value("Token", day.counts.total), width: .ratio(0.68))
+                    .cornerRadius(2)
+                    .foregroundStyle(cyan.opacity((hovered ?? selected).map { $0 == day.date ? 1 : 0.28 } ?? 0.68))
+                    .accessibilityLabel("\(UsageFormat.day(day.date))，\(UsageFormat.tokens(day.counts.total)) Token")
+            }
+            .chartXScale(domain: (days.first?.date ?? Date())...(Calendar.current.date(byAdding: .day, value: 1, to: days.last?.date ?? Date()) ?? Date()))
+            .chartYScale(domain: 0...max(1, displayedDays.map(\.counts.total).max() ?? 1))
+            .chartYAxis(.hidden).chartXAxis(.hidden)
+            .chartOverlay { proxy in
+                GeometryReader { geometry in
+                    Rectangle().fill(.clear).contentShape(Rectangle())
+                        .onContinuousHover { phase in
+                            switch phase {
+                            case .active(let location): hovered = date(at: location.x, proxy: proxy, geometry: geometry)
+                            case .ended: hovered = nil
+                            }
+                        }
+                        .onTapGesture { point in
+                            if let day = date(at: point.x, proxy: proxy, geometry: geometry) { withAnimation(.easeInOut(duration: 0.18)) { selected = selected == day ? nil : day } }
+                        }
+                }
+            }
+            .frame(height: 78)
+            .focusable()
+            .focusEffectDisabled()
+            .onKeyPress(.leftArrow) { move(-1); return .handled }
+            .onKeyPress(.rightArrow) { move(1); return .handled }
+            .onKeyPress(.escape) { selected = nil; return .handled }
+            .accessibilityHint("左右方向键选择日期，Escape 取消选择")
+            if let selected, let local = days.first(where: { $0.date == selected }) {
+                VStack(alignment: .leading, spacing: 7) {
+                    ForEach(local.models.sorted { $0.value.total > $1.value.total }, id: \.key) { model, counts in
+                        HStack { Text(model).lineLimit(1); Spacer(); Text(UsageFormat.tokens(counts.total)).foregroundStyle(.secondary) }
+                            .help("输入 \(counts.input) · 缓存输入 \(counts.cachedInput) · 输出 \(counts.output) · 推理输出 \(counts.reasoningOutput)")
+                    }
+                    if local.models.isEmpty { Text("该日没有本机模型记录").foregroundStyle(.secondary) }
+                }.font(.system(size: 14)).padding(.top, 1)
+            }
+        }
+    }
+    private func date(at x: CGFloat, proxy: ChartProxy, geometry: GeometryProxy) -> Date? {
+        guard let frame = proxy.plotFrame else { return nil }
+        let rect = geometry[frame]; guard rect.minX...rect.maxX ~= x else { return nil }
+        guard let date: Date = proxy.value(atX: x - rect.minX) else { return nil }
+        let day = Calendar.current.startOfDay(for: date)
+        return days.contains { $0.date == day } ? day : nil
+    }
+    private func move(_ delta: Int) {
+        let index = selected.flatMap { date in days.firstIndex { $0.date == date } } ?? (days.count - 1)
+        guard !days.isEmpty else { return }; selected = days[max(0, min(days.count - 1, index + delta))].date
+    }
+}

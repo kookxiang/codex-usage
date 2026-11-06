@@ -1,0 +1,6 @@
+.build/
+.research/
+dist/
+.DS_Store
+*.xcuserstate
+xcuserdata/
