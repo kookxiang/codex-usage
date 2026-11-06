@@ -35,7 +35,7 @@ struct QuotaView: View {
             }.font(.system(size: 12.5)).lineLimit(1).minimumScaleFactor(0.8)
             if let quota, let start = quota.cycleStart, let end = quota.resetsAt {
                 quotaChart(quota, start: start, end: end)
-                    .help("重置于 \(UsageFormat.localDate(end))\n灰色虚线为匀速参考；预测为全周期线性趋势估计。")
+                    .help("重置于 \(UsageFormat.localDate(end))\n周期起点缺少记录时按 100% 绘制参考起点，不计入真实采样或预测。\n灰色虚线为匀速参考；预测为全周期线性趋势估计。")
                 Text("重置于 \(UsageFormat.localDate(end))").font(.system(size: 10)).foregroundStyle(.tertiary)
             } else {
                 RoundedRectangle(cornerRadius: 7).stroke(.white.opacity(0.12)).overlay {
@@ -65,7 +65,18 @@ struct QuotaView: View {
     }
     private func quotaChart(_ q: QuotaSnapshot, start: Date, end: Date) -> some View {
         let points = history.filter { $0.isSameCycle(as: q) && $0.effectiveDate >= start && $0.effectiveDate <= end && $0.remainingPercent != nil }.sorted { $0.effectiveDate < $1.effectiveDate }
+        let needsStartPoint = points.first.map { $0.effectiveDate > start } ?? true
         return Chart {
+            // This visual anchor never enters persisted history or prediction samples.
+            if needsStartPoint {
+                AreaMark(x: .value("时间", start), yStart: .value("零", 0), yEnd: .value("剩余", 100))
+                    .foregroundStyle(LinearGradient(colors: [red.opacity(0.22), red.opacity(0.03)], startPoint: .top, endPoint: .bottom))
+                LineMark(x: .value("时间", start), y: .value("剩余", 100), series: .value("类别", "实际"))
+                    .foregroundStyle(red).lineStyle(StrokeStyle(lineWidth: 1.7))
+                if points.isEmpty {
+                    PointMark(x: .value("时间", start), y: .value("剩余", 100)).foregroundStyle(red).symbolSize(35)
+                }
+            }
             ForEach(Array(points.enumerated()), id: \.offset) { _, point in
                 AreaMark(x: .value("时间", point.effectiveDate), yStart: .value("零", 0), yEnd: .value("剩余", point.remainingPercent!))
                     .foregroundStyle(LinearGradient(colors: [red.opacity(0.22), red.opacity(0.03)], startPoint: .top, endPoint: .bottom))
@@ -95,6 +106,6 @@ struct QuotaView: View {
         }
         .chartPlotStyle { plot in plot.background(.white.opacity(0.025)).overlay(RoundedRectangle(cornerRadius: 6).stroke(.white.opacity(0.15))).clipped() }
         .frame(height: 112)
-        .accessibilityLabel("本周期额度趋势，共 \(points.count) 个真实采样点")
+        .accessibilityLabel("本周期额度趋势，共 \(points.count) 个真实采样点\(needsStartPoint ? "，周期起点按 100% 补齐" : "")")
     }
 }
