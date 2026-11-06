@@ -3,7 +3,21 @@ import CoreServices
 import CodexUsageCore
 
 final class SessionMonitor {
-    struct FileCursor: Codable { var offset: UInt64 = 0; var inode: UInt64 = 0; var session = SessionCursor(); var modified = Date.distantPast }
+    struct FileCursor: Codable {
+        var offset: UInt64 = 0
+        var inode: UInt64 = 0
+        var session = SessionCursor()
+        var modified = Date.distantPast
+        // MetadataStore encodes dates to whole seconds. Keep an exact numeric
+        // timestamp and size so a restart does not replay unchanged archives.
+        var modifiedStamp: Double?
+        var size: UInt64?
+    }
+    private struct FileState {
+        var size: UInt64
+        var inode: UInt64
+        var modified: Date
+    }
     private let queue: DispatchQueue
     private let home: URL
     private let store: MetadataStore
@@ -26,7 +40,7 @@ final class SessionMonitor {
             let paths = unsafeBitCast(paths, to: NSArray.self) as! [String]
             for i in 0..<count {
                 if flags[i] & UInt32(kFSEventStreamEventFlagMustScanSubDirs) != 0 { monitor.discover(); return }
-                monitor.pending.insert(paths[i])
+                monitor.enqueue(paths[i])
             }
             monitor.schedule()
         }, &context, [home.appendingPathComponent("sessions").path, home.appendingPathComponent("archived_sessions").path] as CFArray,
@@ -45,39 +59,54 @@ final class SessionMonitor {
                 guard file.pathExtension == "jsonl" || file.lastPathComponent.hasSuffix(".jsonl.zst"),
                       let values = try? file.resourceValues(forKeys: [.contentModificationDateKey, .isRegularFileKey]), values.isRegularFile == true,
                       (values.contentModificationDate ?? .distantPast) >= cutoff else { continue }
-                pending.insert(file.path)
+                enqueue(file.path)
             }
         }
         schedule()
     }
+    private func fileState(_ path: String) -> FileState? {
+        guard path.hasSuffix(".jsonl") || path.hasSuffix(".jsonl.zst"),
+              let attrs = try? FileManager.default.attributesOfItem(atPath: path),
+              attrs[.type] as? FileAttributeType == .typeRegular,
+              let size = attrs[.size] as? UInt64 else { return nil }
+        return FileState(size: size, inode: attrs[.systemFileNumber] as? UInt64 ?? 0,
+                         modified: attrs[.modificationDate] as? Date ?? .distantPast)
+    }
+    private func isUnchanged(_ cursor: FileCursor, _ state: FileState) -> Bool {
+        cursor.inode == state.inode && cursor.size == state.size &&
+        cursor.modifiedStamp == state.modified.timeIntervalSinceReferenceDate
+    }
+    private func enqueue(_ path: String) {
+        guard let state = fileState(path) else { return }
+        if let cursor = cursors[path], isUnchanged(cursor, state) { return }
+        pending.insert(path)
+    }
     private func schedule() {
-        guard !scheduled else { return }; scheduled = true
+        guard !scheduled, !pending.isEmpty else { return }; scheduled = true
         queue.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.drain() }
     }
     private func drain() {
         scheduled = false
         // Bound each pass so live RPC results are not starved by first-run backfill.
         let batch = Array(pending.sorted(by: >).prefix(8)); pending.subtract(batch)
-        for path in batch { read(path) }
-        if store.warning == nil { store.save(cursors, name: "session-cursors.json") }
+        var changed = false
+        for path in batch { if read(path) { changed = true } }
+        if changed && store.warning == nil { store.save(cursors, name: "session-cursors.json") }
         onChange?()
         if !pending.isEmpty { schedule() }
     }
     var isScanning: Bool { !pending.isEmpty || scheduled }
-    private func read(_ path: String) {
-        guard path.hasSuffix(".jsonl") || path.hasSuffix(".jsonl.zst") else { return }
-        guard let attrs = try? FileManager.default.attributesOfItem(atPath: path), let size = attrs[.size] as? UInt64 else { return }
-        let modified = attrs[.modificationDate] as? Date ?? .distantPast
-        let inode = attrs[.systemFileNumber] as? UInt64 ?? 0
+    @discardableResult private func read(_ path: String) -> Bool {
+        guard let state = fileState(path) else { return false }
         var cursor = cursors[path] ?? FileCursor()
-        if cursor.inode != inode || (!path.hasSuffix(".zst") && cursor.offset > size) { cursor = FileCursor() }
-        if cursor.modified == modified && cursor.inode == inode { return }
-        cursor.inode = inode
+        if isUnchanged(cursor, state) { return false }
+        if cursor.inode != state.inode || (!path.hasSuffix(".zst") && cursor.offset > state.size) { cursor = FileCursor() }
+        cursor.inode = state.inode
         var process: Process?
         let handle: FileHandle
         do {
             if path.hasSuffix(".zst") {
-                guard let zstd = ["/opt/homebrew/bin/zstd", "/usr/local/bin/zstd", "/usr/bin/zstd"].first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else { warning = "部分压缩会话未统计：未找到 zstd"; return }
+                guard let zstd = ["/opt/homebrew/bin/zstd", "/usr/local/bin/zstd", "/usr/bin/zstd"].first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else { warning = "部分压缩会话未统计：未找到 zstd"; return false }
                 cursor.offset = 0; cursor.session = SessionCursor()
                 let p = Process(), pipe = Pipe(); p.executableURL = URL(fileURLWithPath: zstd); p.arguments = ["-dc", "--", path]; p.standardOutput = pipe; p.standardError = FileHandle.nullDevice
                 try p.run(); process = p; handle = pipe.fileHandleForReading
@@ -95,9 +124,13 @@ final class SessionMonitor {
                     for q in result.quotas { onQuota?(q) }
                 }
             }
-            if let process { process.waitUntilExit(); if process.terminationStatus != 0 { warning = "压缩会话读取失败"; return } }
-            cursor.modified = modified; cursors[path] = cursor
-        } catch { warning = "部分会话暂时无法读取" }
+            if let process { process.waitUntilExit(); if process.terminationStatus != 0 { warning = "压缩会话读取失败"; return false } }
+            cursor.modified = state.modified
+            cursor.modifiedStamp = state.modified.timeIntervalSinceReferenceDate
+            cursor.size = state.size
+            cursors[path] = cursor
+            return true
+        } catch { warning = "部分会话暂时无法读取"; return false }
     }
     func prune() {
         let cutoff = Date().addingTimeInterval(-35 * 86400)

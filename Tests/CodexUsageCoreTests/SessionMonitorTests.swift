@@ -4,7 +4,7 @@ import XCTest
 
 final class SessionMonitorTests: XCTestCase {
     func testIncrementalAppendPartialLineTruncationAndArchiveReplay() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
         let sessions = root.appendingPathComponent("sessions")
         let archive = root.appendingPathComponent("archived_sessions")
         try FileManager.default.createDirectory(at: sessions, withIntermediateDirectories: true)
@@ -23,7 +23,7 @@ final class SessionMonitorTests: XCTestCase {
         try Data(first.utf8).write(to: file)
         func scan() {
             let done = expectation(description: "scan")
-            queue.async { monitor.onChange = { if !monitor.isScanning { done.fulfill() } }; monitor.discover() }
+            queue.async { monitor.onChange = { if !monitor.isScanning { done.fulfill() } }; monitor.discover(); if !monitor.isScanning { done.fulfill() } }
             wait(for: [done], timeout: 8)
         }
         scan(); XCTAssertEqual(store.records.reduce(0) { $0 + $1.counts.total }, 10)
@@ -40,4 +40,105 @@ final class SessionMonitorTests: XCTestCase {
         scan(); XCTAssertEqual(store.records.count, 2)
         queue.sync { monitor.stop() }
     }
+
+    private func scan(_ monitor: SessionMonitor, on queue: DispatchQueue) {
+        let done = expectation(description: "scan finishes")
+        queue.async {
+            monitor.onChange = { if !monitor.isScanning { done.fulfill() } }
+            monitor.discover()
+            if !monitor.isScanning { done.fulfill() }
+        }
+        wait(for: [done], timeout: 8)
+    }
+
+    func testRestartSkipsUnchangedFilesWithoutWritingCacheOrPublishing() throws {
+        let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
+        let sessions = root.appendingPathComponent("sessions")
+        try FileManager.default.createDirectory(at: sessions, withIntermediateDirectories: true)
+        let modified = Date(timeIntervalSinceNow: -60.123456)
+        for index in 0..<24 {
+            let file = sessions.appendingPathComponent("session-\(index).jsonl")
+            try Data("{}\n".utf8).write(to: file)
+            try FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: file.path)
+        }
+        let directory = root.appendingPathComponent("cache")
+        let queue = DispatchQueue(label: "SessionMonitorTests.restart")
+        let store = MetadataStore(directory: directory)
+        scan(SessionMonitor(home: root, store: store, queue: queue), on: queue)
+        let cache = directory.appendingPathComponent("session-cursors.json")
+        // A no-op discovery must not even schedule work, regardless of file count.
+        let sentinel = Date(timeIntervalSince1970: 1_000_000)
+        try FileManager.default.setAttributes([.modificationDate: sentinel], ofItemAtPath: cache.path)
+        let restarted = SessionMonitor(home: root, store: MetadataStore(directory: directory), queue: queue)
+        queue.sync {
+            restarted.onChange = { XCTFail("Unchanged files must not publish/recompute charts") }
+            restarted.discover()
+            XCTAssertFalse(restarted.isScanning)
+        }
+        let attributes = try FileManager.default.attributesOfItem(atPath: cache.path)
+        XCTAssertEqual(attributes[.modificationDate] as? Date, sentinel)
+    }
+
+    func testSizeChangeIsReadEvenWhenModificationTimeIsUnchanged() throws {
+        let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
+        let sessions = root.appendingPathComponent("sessions")
+        try FileManager.default.createDirectory(at: sessions, withIntermediateDirectories: true)
+        let file = sessions.appendingPathComponent("test.jsonl")
+        try Data("{\"type\":\"session_meta\",\"payload\":{\"id\":\"test\"}}\n".utf8).write(to: file)
+        let modified = try XCTUnwrap(FileManager.default.attributesOfItem(atPath: file.path)[.modificationDate] as? Date)
+        let queue = DispatchQueue(label: "SessionMonitorTests.size")
+        let store = MetadataStore(directory: root.appendingPathComponent("cache"))
+        let monitor = SessionMonitor(home: root, store: store, queue: queue)
+        scan(monitor, on: queue)
+        let date = ISO8601DateFormatter().string(from: Date())
+        let event = "{\"timestamp\":\"\(date)\",\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"info\":{\"total_token_usage\":{\"total_tokens\":10},\"last_token_usage\":{\"total_tokens\":10}}}}\n"
+        let handle = try FileHandle(forWritingTo: file)
+        try handle.seekToEnd(); try handle.write(contentsOf: Data(event.utf8)); try handle.close()
+        try FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: file.path)
+        scan(monitor, on: queue)
+        XCTAssertEqual(store.records.reduce(0) { $0 + $1.counts.total }, 10)
+    }
+
+    func testCompressedArchiveAndLegacyCursorUpgradeSurviveRestart() throws {
+        guard let zstd = ["/opt/homebrew/bin/zstd", "/usr/local/bin/zstd", "/usr/bin/zstd"].first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else {
+            throw XCTSkip("zstd is not installed")
+        }
+        let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
+        let archive = root.appendingPathComponent("archived_sessions")
+        try FileManager.default.createDirectory(at: archive, withIntermediateDirectories: true)
+        let input = root.appendingPathComponent("input.jsonl")
+        let file = archive.appendingPathComponent("test.jsonl.zst")
+        try Data("{}\n".utf8).write(to: input)
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: zstd)
+        process.arguments = ["-q", input.path, "-o", file.path]
+        try process.run(); process.waitUntilExit()
+        XCTAssertEqual(process.terminationStatus, 0)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -60.123456)], ofItemAtPath: file.path)
+        let queue = DispatchQueue(label: "SessionMonitorTests.archive")
+        let directory = root.appendingPathComponent("cache")
+        let store = MetadataStore(directory: directory)
+        scan(SessionMonitor(home: root, store: store, queue: queue), on: queue)
+        let cache = directory.appendingPathComponent("session-cursors.json")
+        var legacy = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: cache)) as? [String: [String: Any]])
+        XCTAssertEqual(legacy.count, 1)
+        let key = try XCTUnwrap(legacy.keys.first)
+        legacy[key]?.removeValue(forKey: "modifiedStamp")
+        legacy[key]?.removeValue(forKey: "size")
+        try JSONSerialization.data(withJSONObject: legacy).write(to: cache)
+        // Old checkpoints remain decodable and are upgraded after one check.
+        let upgraded = SessionMonitor(home: root, store: MetadataStore(directory: directory), queue: queue)
+        scan(upgraded, on: queue)
+        XCTAssertNil(upgraded.warning)
+        let saved = try XCTUnwrap(store.load("session-cursors.json", as: [String: SessionMonitor.FileCursor].self))
+        XCTAssertNotNil(saved[key]?.modifiedStamp)
+        XCTAssertNotNil(saved[key]?.size)
+        let restarted = SessionMonitor(home: root, store: MetadataStore(directory: directory), queue: queue)
+        queue.sync {
+            restarted.onChange = { XCTFail("Unchanged archives must not be decompressed again") }
+            restarted.discover()
+            XCTAssertFalse(restarted.isScanning)
+        }
+    }
+
 }

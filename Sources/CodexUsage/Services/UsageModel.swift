@@ -97,7 +97,7 @@ final class UsageCollector {
         }
         pricing = PricingService(directory: directory, queue: queue)
         pricing.onChange = { [weak self] in self?.emit() }
-        monitor.start(); client.connect(); pricing.refreshIfNeeded(); emit()
+        monitor.start(); lastDiscovery = Date(); client.connect(); pricing.refreshIfNeeded(); emit()
         timer = DispatchSource.makeTimerSource(queue: queue)
         timer?.schedule(deadline: .now() + 30, repeating: 30, leeway: .seconds(5))
         timer?.setEventHandler { [weak self] in self?.tick() }; timer?.resume()
@@ -110,7 +110,7 @@ final class UsageCollector {
     }
     func refresh() { queue.async { self.nextRefresh = .distantPast; self.sync() } }
     func refreshPricing() { queue.async { self.pricing.refreshIfNeeded(force: true) } }
-    func wake() { queue.async { self.pricing.refreshIfNeeded(); self.monitor.discover(); if Date().timeIntervalSince(self.updated ?? .distantPast) > 300 { self.sync() }; self.emit() } }
+    func wake() { queue.async { self.pricing.refreshIfNeeded(); self.monitor.discover(); self.lastDiscovery = Date(); if Date().timeIntervalSince(self.updated ?? .distantPast) > 300 { self.sync() }; self.emit() } }
     func rebuild() { queue.async { self.store.resetTokens(); self.finishedInitialScan = false; self.monitor.discover(rebuild: true); self.emit() } }
     func stop() { queue.sync { timer?.cancel(); pricing?.stop(); monitor?.stop(); client?.onFailure = nil; client?.stop() } }
     private func tick() {
