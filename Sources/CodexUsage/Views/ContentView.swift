@@ -19,7 +19,7 @@ struct ContentView: View {
                     VStack(alignment: .leading, spacing: 18) {
                         Text("Codex 额度").font(.system(size: 18, weight: .bold)).padding(.bottom, 1)
                         QuotaView(quotas: model.quotas, history: model.history, now: context.date)
-                        TokenChartView(days: model.days, serverDays: model.serverDays, scanning: model.scanning)
+                        TokenChartView(days: model.days, serverDays: model.serverDays, scanning: model.scanning, pricing: model.pricing)
                         resetSection(now: context.date)
                     }.padding(18)
                         .background(GeometryReader { g in Color.clear.preference(key: ContentHeight.self, value: g.size.height) })
@@ -81,6 +81,15 @@ struct ContentView: View {
                     Text(model.serverDays.isEmpty ? "Token 图当前使用本机统计，按本地时区归日。" : "Token 图优先使用账户汇总，日期沿用服务端口径；模型明细仅涵盖本机会话，可能小于账户总量。")
                         .font(.caption).foregroundStyle(.secondary)
                     if model.scanning { Text("正在补录本地模型明细…").font(.caption).foregroundStyle(.secondary) }
+                    Divider()
+                    Text("API 等价金额仅计算本机可计价用量，按当前 Standard 基础档价格折算，不代表订阅扣费。未推算长上下文、Fast、地区加价或工具费用；缓存写入按基础时长费率。")
+                        .font(.caption).foregroundStyle(.secondary)
+                    if let pricing = model.pricing {
+                        Text("价格来源：models.dev\(model.pricingBundled ? "（内置快照）" : "")\n检查于 \(UsageFormat.localDate(pricing.checkedAt))")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    if let error = model.pricingError { Text(error).font(.caption).foregroundStyle(.secondary) }
+                    Button(model.pricingRefreshing ? "正在更新价格…" : "更新价格") { model.refreshPricing() }.disabled(model.pricingRefreshing)
                     Button("重新扫描本地用量") { model.rebuild(); showingStatus = false }
                 }.padding(14).frame(width: 280)
             }
