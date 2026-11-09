@@ -5,7 +5,6 @@ import CodexUsageCore
 struct TokenChartView: View {
     let days: [TokenDay]
     let serverDays: [ServerDay]
-    let scanning: Bool
     let pricing: PricingCatalog?
     @AppStorage("showAPIEquivalentCost") private var showCost = false
     @State private var selected: Date?
@@ -24,7 +23,7 @@ struct TokenChartView: View {
     private var activeDay: TokenDay? { displayedDays.first { $0.date == selected } }
     private func amount(_ value: CostEstimate) -> String {
         guard value.hasAmount else { return "未计价" }
-        return "≈" + NSDecimalNumber(decimal: value.usd).doubleValue.formatted(.currency(code: "USD")) + (value.partial ? "+" : "")
+        return "US$ " + NSDecimalNumber(decimal: value.usd).doubleValue.formatted(.number.precision(.fractionLength(2)))
     }
     private func barValue(_ day: TokenDay) -> Double {
         showCost ? NSDecimalNumber(decimal: costs[day.date]?.usd ?? 0).doubleValue : Double(day.counts.total)
@@ -77,15 +76,6 @@ struct TokenChartView: View {
             .onKeyPress(.rightArrow) { move(1); return .handled }
             .onKeyPress(.escape) { selected = nil; return .handled }
             .accessibilityHint("左右方向键选择日期，Escape 取消选择")
-            if showCost {
-                HStack {
-                    Text("API 等价 · 本机")
-                    Spacer()
-                    if scanning { Text("补录中…") }
-                    else if (selected.flatMap { costs[$0] } ?? totalCost).partial { Text("部分用量未计价") }
-                }.font(.system(size: 10)).foregroundStyle(.secondary)
-                .help("按 models.dev 当前 Standard 基础档价格折算；+ 表示有未计价用量，不代表完整金额。")
-            }
             if let selected, let local = days.first(where: { $0.date == selected }) {
                 VStack(alignment: .leading, spacing: 7) {
                     ForEach(local.models.sorted { $0.value.total > $1.value.total }, id: \.key) { model, counts in

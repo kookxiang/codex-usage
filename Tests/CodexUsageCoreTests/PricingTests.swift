@@ -18,13 +18,37 @@ final class PricingTests: XCTestCase {
     func testUnknownModelsAndMissingCategoriesRemainUnpriced() throws {
         let catalog = try PricingCatalog.parse(fixture)
         let counts = TokenCounts(["input_tokens": 1_000_000])
-        let estimate = CostEstimate(models: ["example": counts, "codex-auto-review": counts], catalog: catalog)
+        let estimate = CostEstimate(models: ["example": counts, "unknown-model": counts], catalog: catalog)
         XCTAssertEqual(estimate.usd, 2); XCTAssertEqual(estimate.unpricedTokens, 1_000_000)
-        XCTAssertEqual(estimate.unpricedModels, ["codex-auto-review"]); XCTAssertTrue(estimate.partial)
+        XCTAssertEqual(estimate.unpricedModels, ["unknown-model"]); XCTAssertTrue(estimate.partial)
         XCTAssertFalse(CostEstimate(models: ["example": counts], catalog: nil).hasAmount)
         XCTAssertNil(ModelPrice(input: 2, output: 10).estimate(TokenCounts(["input_tokens": 10, "cached_input_tokens": 5])))
         XCTAssertNil(catalog.price(for: "example")?.estimate(TokenCounts(["input_tokens": 10, "cached_input_tokens": 9, "cache_write_input_tokens": 2])))
         XCTAssertNil(catalog.price(for: "example")?.estimate(TokenCounts(["total_tokens": 10])))
+    }
+    func testAutoReviewAlwaysUsesZeroPrice() throws {
+        var catalog = try PricingCatalog.parse(fixture)
+        catalog.models["codex-auto-review"] = ModelPrice(input: 999, output: 999)
+        let counts = TokenCounts(["input_tokens": 1_000_000, "cached_input_tokens": 400_000,
+                                  "cache_write_input_tokens": 100_000, "output_tokens": 200_000])
+        for model in ["codex-auto-review", "openai/codex-auto-review"] {
+            XCTAssertEqual(catalog.price(for: model)?.estimate(counts), 0)
+            for source in [catalog, nil] {
+                // The fixed zero price also applies when only total usage is available.
+                for usage in [counts, TokenCounts(["total_tokens": 10])] {
+                    let estimate = CostEstimate(models: [model: usage], catalog: source)
+                    XCTAssertEqual(estimate.usd, 0)
+                    XCTAssertEqual(estimate.pricedTokens, usage.total)
+                    XCTAssertTrue(estimate.hasAmount)
+                    XCTAssertFalse(estimate.partial)
+                    XCTAssertTrue(estimate.unpricedModels.isEmpty)
+                }
+            }
+        }
+        let mixed = CostEstimate(models: ["example": TokenCounts(["input_tokens": 1_000_000]), "codex-auto-review": counts], catalog: catalog)
+        XCTAssertEqual(mixed.usd, 2)
+        XCTAssertFalse(mixed.partial)
+        XCTAssertNil(catalog.price(for: "codex-auto-review-latest"))
     }
     func testRejectInvalidPriceAndProviderData() throws {
         for value in ["true", "-2", "null", "\"2 dollars\"", "\"NaN\"", "1000001"] {

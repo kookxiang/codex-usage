@@ -23,6 +23,8 @@ public struct ModelPrice: Codable, Equatable {
 }
 
 public struct PricingCatalog: Codable {
+    // App-defined zero-price override, independent of the downloaded catalog.
+    static let zeroCostModels: Set<String> = ["codex-auto-review", "openai/codex-auto-review"]
     public static let sourceURL = URL(string: "https://models.dev/api.json?type=all")!
     public var schemaVersion = 1
     public var downloadedAt: Date
@@ -62,8 +64,9 @@ public struct PricingCatalog: Codable {
         return value
     }
     public func price(for model: String) -> ModelPrice? {
+        if Self.zeroCostModels.contains(model) { return ModelPrice(input: 0, output: 0, cacheRead: 0, cacheWrite: 0) }
         let id = model.hasPrefix("openai/") ? String(model.dropFirst(7)) : model
-        return models[id] // Never guess aliases or map internal review models to a public model.
+        return models[id] // Never guess aliases or map unknown models to a public model.
     }
     public func isValid() -> Bool {
         schemaVersion == 1 && !models.isEmpty && models.values.allSatisfy { price in
@@ -80,6 +83,10 @@ public struct CostEstimate: Equatable {
     public var unpricedModels: Set<String> = []
     public init(models: [String: TokenCounts], catalog: PricingCatalog?) {
         for (model, counts) in models where counts.total > 0 {
+            if PricingCatalog.zeroCostModels.contains(model) {
+                pricedTokens += counts.total
+                continue
+            }
             if let price = catalog?.price(for: model), let amount = price.estimate(counts) {
                 usd += amount; pricedTokens += counts.total
             } else { unpricedTokens += counts.total; unpricedModels.insert(model) }
