@@ -7,6 +7,7 @@ struct QuotaView: View {
     let history: [QuotaSnapshot]
     let now: Date
     @State private var selection = ""
+    @State private var showingResetTime = false
     private var quota: QuotaSnapshot? { quotas.first { $0.id == selection } ?? quotas.first }
     private let red = Color(red: 1, green: 0.30, blue: 0.36)
     var body: some View {
@@ -31,7 +32,18 @@ struct QuotaView: View {
             HStack {
                 Text(predictionText).foregroundStyle(predictionColor).fontWeight(.semibold)
                 Spacer(minLength: 4)
-                Text(quota?.resetsAt.map { UsageFormat.countdown($0, now: now) } ?? "等待额度数据").foregroundStyle(.secondary)
+                if let resetsAt = quota?.resetsAt {
+                    Button { showingResetTime.toggle() } label: {
+                        Text(showingResetTime ? UsageFormat.resetTime(resetsAt) : UsageFormat.countdown(resetsAt, now: now))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .help(showingResetTime ? "点击显示剩余时间" : "点击显示重置时间")
+                    .accessibilityHint(showingResetTime ? "切换为剩余时间" : "切换为重置时间")
+                } else {
+                    Text("等待额度数据").foregroundStyle(.secondary)
+                }
             }.font(.system(size: 12.5)).lineLimit(1).minimumScaleFactor(0.8)
             if let quota, let start = quota.cycleStart, let end = quota.resetsAt {
                 quotaChart(quota, start: start, end: end)
