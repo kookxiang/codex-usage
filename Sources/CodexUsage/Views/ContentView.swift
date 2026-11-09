@@ -30,8 +30,6 @@ struct ContentView: View {
                 footer(now: context.date).frame(height: 42)
             }
             .frame(width: 360)
-            .background(.black.opacity(0.22))
-            .background(.ultraThinMaterial)
             .preferredColorScheme(.dark)
             .tint(.white)
             .monospacedDigit()
