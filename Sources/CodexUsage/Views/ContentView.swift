@@ -20,7 +20,9 @@ struct ContentView: View {
                         Text("Codex 额度").font(.system(size: 18, weight: .bold)).padding(.bottom, 1)
                         QuotaView(quotas: model.quotas, history: model.history, now: context.date)
                         TokenChartView(days: model.days, serverDays: model.serverDays, pricing: model.pricing)
-                        resetSection(now: context.date)
+                        if model.resets?.availableCount != 0 {
+                            resetSection(now: context.date)
+                        }
                     }.padding(18)
                         .background(GeometryReader { g in Color.clear.preference(key: ContentHeight.self, value: g.size.height) })
                 }
