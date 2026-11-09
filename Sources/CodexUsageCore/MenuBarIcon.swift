@@ -2,7 +2,7 @@ import AppKit
 
 public enum MenuBarIcon {
     // OpenAI mark from CodexBar's ProviderIcon-codex.svg; see docs/CodexBar-LICENSE.txt.
-    // The SVG viewBox trims its original padding so the mark fills the menu bar slot.
+    // Preserve the original SVG, including its padding.
     @MainActor public static let image: NSImage? = {
         guard let url = Bundle.module.url(forResource: "CodexMenuBar", withExtension: "svg"),
               let image = NSImage(contentsOf: url) else { return nil }
