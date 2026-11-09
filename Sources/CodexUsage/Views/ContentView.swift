@@ -49,7 +49,7 @@ struct ContentView: View {
                     Text(model.resets.map { "\($0.availableCount) 张" } ?? "— 张").foregroundStyle(.secondary)
                     Image(systemName: expanded ? "chevron.up" : "chevron.down").font(.system(size: 11)).foregroundStyle(.secondary)
                 }.font(.system(size: 16)).contentShape(Rectangle())
-            }.buttonStyle(.plain).accessibilityLabel(expanded ? "收起重置卡，临期卡保持显示" : "展开全部重置卡")
+            }.buttonStyle(.plain).accessibilityLabel(expanded ? "收起重置卡，保留临期卡或最近到期的一张" : "展开全部重置卡")
             if let resets = model.resets {
                 VStack(spacing: 9) {
                     ForEach(resets.visible(expanded: expanded, now: now)) { credit in

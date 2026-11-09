@@ -110,7 +110,10 @@ public struct ResetCredits: Codable, Equatable {
     public var credits: [ResetCredit]?
     public init(availableCount: Int, credits: [ResetCredit]?) { self.availableCount = availableCount; self.credits = credits }
     public func visible(expanded: Bool, now: Date) -> [ResetCredit] {
-        (credits ?? []).filter { $0.status == "available" && (expanded || ($0.expiresAt.map { $0 <= now.addingTimeInterval(7 * 86400) } ?? false)) }
+        let available = (credits ?? []).filter { $0.status == "available" }
             .sorted { ($0.expiresAt ?? .distantFuture) < ($1.expiresAt ?? .distantFuture) }
+        if expanded { return available }
+        let expiringSoon = available.filter { $0.expiresAt.map { $0 <= now.addingTimeInterval(7 * 86400) } ?? false }
+        return expiringSoon.isEmpty ? Array(available.prefix(1)) : expiringSoon
     }
 }

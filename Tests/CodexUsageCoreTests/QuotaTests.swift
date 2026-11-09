@@ -85,4 +85,26 @@ final class QuotaTests: XCTestCase {
         XCTAssertEqual(resets.visible(expanded: false, now: now).map(\.id), ["soon"])
         XCTAssertEqual(resets.visible(expanded: true, now: now).map(\.id), ["soon", "later", "unknown"])
     }
+    func testCollapsedResetsShowNearestWhenNoneExpireSoon() {
+        let resets = ResetCredits(availableCount: 3, credits: [
+            ResetCredit(id: "unknown", status: "available", expiresAt: nil),
+            ResetCredit(id: "later", status: "available", expiresAt: now.addingTimeInterval(20 * 86400)),
+            ResetCredit(id: "used", status: "consumed", expiresAt: now.addingTimeInterval(60)),
+            ResetCredit(id: "nearest", status: "available", expiresAt: now.addingTimeInterval(8 * 86400))
+        ])
+        XCTAssertEqual(resets.visible(expanded: false, now: now).map(\.id), ["nearest"])
+        XCTAssertEqual(resets.visible(expanded: true, now: now).map(\.id), ["nearest", "later", "unknown"])
+    }
+    func testCollapsedResetsKeepAllExpiringSoon() {
+        let resets = ResetCredits(availableCount: 3, credits: [
+            ResetCredit(id: "later", status: "available", expiresAt: now.addingTimeInterval(8 * 86400)),
+            ResetCredit(id: "boundary", status: "available", expiresAt: now.addingTimeInterval(7 * 86400)),
+            ResetCredit(id: "soon", status: "available", expiresAt: now.addingTimeInterval(60))
+        ])
+        XCTAssertEqual(resets.visible(expanded: false, now: now).map(\.id), ["soon", "boundary"])
+        XCTAssertTrue(ResetCredits(availableCount: 0, credits: []).visible(expanded: false, now: now).isEmpty)
+        XCTAssertTrue(ResetCredits(availableCount: 2, credits: nil).visible(expanded: false, now: now).isEmpty)
+        let unknown = ResetCredit(id: "unknown", status: "available", expiresAt: nil)
+        XCTAssertEqual(ResetCredits(availableCount: 1, credits: [unknown]).visible(expanded: false, now: now), [unknown])
+    }
 }
