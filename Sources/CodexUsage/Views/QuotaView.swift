@@ -3,13 +3,19 @@ import Charts
 import CodexUsageCore
 
 struct QuotaView: View {
+    @Environment(\.colorScheme) private var colorScheme
     let quotas: [QuotaSnapshot]
     let history: [QuotaSnapshot]
     let now: Date
     @State private var selection = ""
     @State private var showingResetTime = false
     private var quota: QuotaSnapshot? { quotas.first { $0.id == selection } ?? quotas.first }
-    private let red = Color(red: 1, green: 0.30, blue: 0.36)
+    private var red: Color {
+        colorScheme == .dark ? Color(red: 1, green: 0.30, blue: 0.36) : Color(red: 0.80, green: 0.12, blue: 0.19)
+    }
+    private var barRed: Color {
+        colorScheme == .dark ? Color(red: 1, green: 0.43, blue: 0.48) : red
+    }
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
@@ -24,7 +30,7 @@ struct QuotaView: View {
                     .font(.system(size: 23, weight: .bold)).contentTransition(.numericText())
             }.font(.system(size: 16, weight: .semibold))
             GeometryReader { geometry in
-                Capsule().fill(.white.opacity(0.13))
+                Capsule().fill(.primary.opacity(0.13))
                     .overlay(alignment: .leading) {
                         Capsule().fill(barColor).frame(width: geometry.size.width * CGFloat((quota?.remainingPercent ?? 0) / 100))
                     }
@@ -50,7 +56,7 @@ struct QuotaView: View {
                     .help("重置于 \(UsageFormat.localDate(end))\n周期起点缺少记录时按 100% 绘制参考起点，不计入真实采样或预测。\n灰色虚线为匀速参考；预测为全周期线性趋势估计。")
                 Text("重置于 \(UsageFormat.localDate(end))").font(.system(size: 10)).foregroundStyle(.tertiary)
             } else {
-                RoundedRectangle(cornerRadius: 7).stroke(.white.opacity(0.12)).overlay {
+                RoundedRectangle(cornerRadius: 7).stroke(.primary.opacity(0.12)).overlay {
                     Text("等待真实额度记录").font(.caption).foregroundStyle(.secondary)
                 }.frame(height: 112)
             }
@@ -72,8 +78,8 @@ struct QuotaView: View {
         return (quota?.remainingPercent ?? 100) < 15 ? .orange : .primary
     }
     private var barColor: Color {
-        if case .overrun = prediction { return Color(red: 1, green: 0.43, blue: 0.48) }
-        return (quota?.remainingPercent ?? 100) < 15 ? .orange : Color(red: 1, green: 0.43, blue: 0.48)
+        if case .overrun = prediction { return barRed }
+        return (quota?.remainingPercent ?? 100) < 15 ? .orange : barRed
     }
     private func quotaChart(_ q: QuotaSnapshot, start: Date, end: Date) -> some View {
         let points = history.filter { $0.isSameCycle(as: q) && $0.effectiveDate >= start && $0.effectiveDate <= end && $0.remainingPercent != nil }.sorted { $0.effectiveDate < $1.effectiveDate }
@@ -96,9 +102,9 @@ struct QuotaView: View {
                     .foregroundStyle(red).lineStyle(StrokeStyle(lineWidth: 1.7))
             }
             LineMark(x: .value("时间", start), y: .value("剩余", 100), series: .value("类别", "参考"))
-                .foregroundStyle(.gray.opacity(0.6)).lineStyle(StrokeStyle(lineWidth: 1, dash: [2, 4]))
+                .foregroundStyle(.secondary.opacity(0.7)).lineStyle(StrokeStyle(lineWidth: 1, dash: [2, 4]))
             LineMark(x: .value("时间", end), y: .value("剩余", 0), series: .value("类别", "参考"))
-                .foregroundStyle(.gray.opacity(0.6)).lineStyle(StrokeStyle(lineWidth: 1, dash: [2, 4]))
+                .foregroundStyle(.secondary.opacity(0.7)).lineStyle(StrokeStyle(lineWidth: 1, dash: [2, 4]))
             if let latest = points.last {
                 PointMark(x: .value("时间", latest.effectiveDate), y: .value("剩余", latest.remainingPercent!)).foregroundStyle(red).symbolSize(35)
             }
@@ -107,16 +113,16 @@ struct QuotaView: View {
         .chartLegend(.hidden).chartYAxis(.hidden)
         .chartXAxis {
             AxisMarks(values: .automatic(desiredCount: q.windowDuration == 604800 ? 7 : 5)) { value in
-                AxisGridLine().foregroundStyle(.white.opacity(0.1))
+                AxisGridLine().foregroundStyle(.primary.opacity(0.1))
                 AxisValueLabel {
                     if let date = value.as(Date.self) {
                         Text(q.windowDuration == 604800 ? date.formatted(.dateTime.month(.defaultDigits).day().locale(Locale(identifier: "en_US"))) : date.formatted(.dateTime.hour()))
-                            .foregroundStyle(Color.gray)
+                            .foregroundStyle(.secondary)
                     }
                 }
             }
         }
-        .chartPlotStyle { plot in plot.background(.white.opacity(0.025)).overlay(RoundedRectangle(cornerRadius: 6).stroke(.white.opacity(0.15))).clipped() }
+        .chartPlotStyle { plot in plot.background(.primary.opacity(0.025)).overlay(RoundedRectangle(cornerRadius: 6).stroke(.primary.opacity(0.15))).clipped() }
         .frame(height: 112)
         .accessibilityLabel("本周期额度趋势，共 \(points.count) 个真实采样点\(needsStartPoint ? "，周期起点按 100% 补齐" : "")")
     }

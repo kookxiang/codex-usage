@@ -17,6 +17,7 @@ import CodexUsageCore
     private let popover = NSPopover()
     private var model: UsageModel!
     private var cancellable: AnyCancellable?
+    private var appearanceObservation: NSKeyValueObservation?
     private var observers: [NSObjectProtocol] = []
     func applicationDidFinishLaunching(_ notification: Notification) {
         let peers = NSRunningApplication.runningApplications(withBundleIdentifier: "com.kookxiang.CodexUsage")
@@ -30,7 +31,10 @@ import CodexUsageCore
         status.button?.imageScaling = .scaleProportionallyDown
         status.button?.title = " —%"; status.button?.toolTip = "Codex 额度"
         popover.behavior = .transient; popover.animates = true
-        popover.appearance = NSAppearance(named: .vibrantDark)
+        updatePopoverAppearance()
+        appearanceObservation = NSApp.observe(\.effectiveAppearance, options: [.new]) { [weak self] _, _ in
+            Task { @MainActor in self?.updatePopoverAppearance() }
+        }
         let height = (NSScreen.main?.visibleFrame.height ?? 800) - 45
         let root = ContentView(model: model, maxHeight: height) { [weak self] height in
             self?.popover.contentSize = NSSize(width: 360, height: height)
@@ -46,6 +50,10 @@ import CodexUsageCore
         observers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in Task { @MainActor in self?.model.wake() } })
         observers.append(NotificationCenter.default.addObserver(forName: NSNotification.Name.NSSystemTimeZoneDidChange, object: nil, queue: .main) { [weak self] _ in Task { @MainActor in self?.model.wake() } })
         if ProcessInfo.processInfo.arguments.contains("--show") { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.toggle() } }
+    }
+    private func updatePopoverAppearance() {
+        let dark = NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        popover.appearance = NSAppearance(named: dark ? .vibrantDark : .vibrantLight)
     }
     @objc private func toggle() {
         guard let button = status.button else { return }

@@ -6,6 +6,7 @@ private struct ContentHeight: PreferenceKey {
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
 }
 struct ContentView: View {
+    @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var model: UsageModel
     var maxHeight: CGFloat
     var resize: (CGFloat) -> Void
@@ -32,9 +33,7 @@ struct ContentView: View {
                 footer(now: context.date).frame(height: 42)
             }
             .frame(width: 360)
-            // Keep content dark without overriding the popover's vibrant appearance.
-            .environment(\.colorScheme, .dark)
-            .tint(.white)
+            .tint(.primary)
             .monospacedDigit()
             .onPreferenceChange(ContentHeight.self) { value in
                 guard abs(contentHeight - value) > 0.5 else { return }; contentHeight = value; resize(min(value + 43, maxHeight))
@@ -58,7 +57,7 @@ struct ContentView: View {
                     ForEach(resets.visible(expanded: expanded, now: now)) { credit in
                         HStack(alignment: .firstTextBaseline) {
                             Text(UsageFormat.countdown(credit.expiresAt, now: now)).fontWeight(.medium)
-                                .foregroundStyle(credit.expiresAt.map { $0.timeIntervalSince(now) < 86400 } == true ? Color(red: 1, green: 0.81, blue: 0.66) : .primary)
+                                .foregroundStyle(credit.expiresAt.map { $0.timeIntervalSince(now) < 86400 } == true ? expiringCreditColor : .primary)
                             Spacer(minLength: 6)
                             Text(credit.expiresAt.map(UsageFormat.localDate) ?? "日期未知").foregroundStyle(.secondary)
                         }.font(.system(size: 12.5)).lineLimit(1).minimumScaleFactor(0.8)
@@ -70,6 +69,9 @@ struct ContentView: View {
                 }
             }
         }
+    }
+    private var expiringCreditColor: Color {
+        colorScheme == .dark ? Color(red: 1, green: 0.81, blue: 0.66) : Color(red: 0.64, green: 0.29, blue: 0.04)
     }
     private func footer(now: Date) -> some View {
         HStack(spacing: 12) {

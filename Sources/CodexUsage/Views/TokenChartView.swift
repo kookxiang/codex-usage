@@ -3,6 +3,7 @@ import Charts
 import CodexUsageCore
 
 struct TokenChartView: View {
+    @Environment(\.colorScheme) private var colorScheme
     let days: [TokenDay]
     let serverDays: [ServerDay]
     let pricing: PricingCatalog?
@@ -10,7 +11,9 @@ struct TokenChartView: View {
     @State private var selected: Date?
     @State private var hovered: Date?
     private var serverScope: Bool { !serverDays.isEmpty }
-    private let cyan = Color(red: 0.04, green: 0.79, blue: 0.84)
+    private var cyan: Color {
+        colorScheme == .dark ? Color(red: 0.04, green: 0.79, blue: 0.84) : Color(red: 0, green: 0.42, blue: 0.46)
+    }
     private var displayedDays: [TokenDay] {
         guard serverScope && !showCost else { return days }
         let format = DateFormatter(); format.dateFormat = "yyyy-MM-dd"; format.locale = Locale(identifier: "en_US_POSIX")
@@ -49,7 +52,7 @@ struct TokenChartView: View {
             Chart(displayedDays) { day in
                 BarMark(x: .value("日期", day.date, unit: .day), y: .value(showCost ? "美元" : "Token", barValue(day)), width: .ratio(0.68))
                     .cornerRadius(2)
-                    .foregroundStyle(cyan.opacity((hovered ?? selected).map { $0 == day.date ? 1 : 0.28 } ?? 0.68))
+                    .foregroundStyle(cyan.opacity((hovered ?? selected).map { $0 == day.date ? 1 : 0.28 } ?? (colorScheme == .dark ? 0.68 : 0.85)))
                     .accessibilityLabel("\(UsageFormat.day(day.date))，\((showCost ? amount(costs[day.date] ?? zeroCost) : UsageFormat.tokens(day.counts.total) + " Token"))")
             }
             .chartXScale(domain: (days.first?.date ?? Date())...(Calendar.current.date(byAdding: .day, value: 1, to: days.last?.date ?? Date()) ?? Date()))
