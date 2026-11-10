@@ -30,7 +30,7 @@ import CodexUsageCore
         status.button?.imageScaling = .scaleProportionallyDown
         status.button?.title = " —%"; status.button?.toolTip = "Codex 额度"
         popover.behavior = .transient; popover.animates = true
-        popover.appearance = NSAppearance(named: .darkAqua)
+        popover.appearance = NSAppearance(named: .vibrantDark)
         let height = (NSScreen.main?.visibleFrame.height ?? 800) - 45
         let root = ContentView(model: model, maxHeight: height) { [weak self] height in
             self?.popover.contentSize = NSSize(width: 360, height: height)

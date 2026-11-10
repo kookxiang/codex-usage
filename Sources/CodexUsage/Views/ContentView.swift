@@ -32,7 +32,8 @@ struct ContentView: View {
                 footer(now: context.date).frame(height: 42)
             }
             .frame(width: 360)
-            .preferredColorScheme(.dark)
+            // Keep content dark without overriding the popover's vibrant appearance.
+            .environment(\.colorScheme, .dark)
             .tint(.white)
             .monospacedDigit()
             .onPreferenceChange(ContentHeight.self) { value in
