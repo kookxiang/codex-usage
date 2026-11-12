@@ -21,8 +21,8 @@ struct ContentView: View {
                         Text("Codex 额度").font(.system(size: 18, weight: .bold)).padding(.bottom, 1)
                         QuotaView(quotas: model.quotas, history: model.history, now: context.date)
                         TokenChartView(days: model.days, serverDays: model.serverDays, pricing: model.pricing)
-                        if let forecast = model.resetForecast {
-                            ResetForecastView(forecast: forecast, now: context.date)
+                        if let forecast = model.resetForecast, !forecast.linkedSignals(at: context.date).isEmpty {
+                            ResetForecastView(forecast: forecast, signals: forecast.linkedSignals(at: context.date))
                         }
                         if model.resets?.availableCount != 0 {
                             resetSection(now: context.date)
@@ -119,77 +119,69 @@ struct ContentView: View {
 
 private struct ResetForecastView: View {
     let forecast: ResetForecast
-    let now: Date
-    @State private var expanded = false
-    private var fresh: Bool { forecast.isFresh(at: now) }
-    private var signals: [ResetSignal] { forecast.activeSignals(at: now) }
-    private func chanceColor(_ chance: ResetChance) -> Color {
-        switch chance.tier { case 2: return .orange; case 1: return .blue; default: return .secondary }
-    }
+    let signals: [ResetSignal]
     var body: some View {
-        VStack(alignment: .leading, spacing: 11) {
-            Button { expanded.toggle() } label: {
-                HStack {
-                    Text("额外重置动态").font(.system(size: 14, weight: .semibold))
-                    Spacer()
-                    Text(fresh ? "第三方预测" : "数据已过期").font(.system(size: 10)).foregroundStyle(.secondary)
-                    Image(systemName: expanded ? "chevron.up" : "chevron.down").font(.system(size: 10)).foregroundStyle(.secondary)
-                }.contentShape(Rectangle())
-            }.buttonStyle(.plain).help("展开消息来源与预测说明")
-                .accessibilityLabel(expanded ? "收起额外重置动态详情" : "展开额外重置动态详情")
-            VStack(spacing: 12) {
-                eventRow(.direct)
-                eventRow(.banked)
-                if signals.contains(where: { $0.kind == .unknown }) { eventRow(.unknown) }
-            }
-            if expanded {
-                VStack(alignment: .leading, spacing: 9) {
-                    ForEach(signals) { signal in
-                        VStack(alignment: .leading, spacing: 5) {
-                            Text(signal.kind.title + " · " + signal.postedAt.formatted(.dateTime.month().day().hour().minute()))
-                                .fontWeight(.medium)
-                            Text(signal.quote).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                            if let url = signal.url { Link("查看原始消息 ↗", destination: url) }
-                        }
-                    }
-                    if fresh, let combined = forecast.combinedChance {
-                        Text("综合机会：24h \(combined.h24)% · 48h \(combined.h48)%\n包含直接重置或发卡，已计入消息暗示；不能视为单独发卡概率。")
-                    }
-                    Text("直接重置会恢复额度；发卡需要自行使用。预测为实验性模型，置信度低，以账户实际同步结果为准。")
-                    HStack {
-                        Link("codex-reset.com ↗", destination: URL(string: "https://codex-reset.com")!)
-                        Spacer()
-                        Text("更新于 " + forecast.updatedAt.formatted(.dateTime.hour().minute()))
-                    }
-                }.font(.system(size: 11)).foregroundStyle(.secondary)
-                    .padding(.top, 2)
+        VStack(spacing: 7) {
+            ForEach(signals) { signal in
+                if let url = signal.url {
+                    ResetMessageRow(signal: signal, url: url,
+                        chance: signal.kind == .direct ? forecast.directChance : forecast.combinedChance)
+                }
             }
         }
     }
-    private func eventRow(_ kind: ResetEventKind) -> some View {
-        let signal = signals.first { $0.kind == kind }
-        let chance = kind == .direct && fresh ? forecast.directChance : nil
-        let iconColor: Color = kind == .banked ? .purple : kind == .direct ? .teal : .secondary
-        return HStack(alignment: .center, spacing: 10) {
-            Image(systemName: kind.symbol).font(.system(size: 17))
-                .foregroundStyle(iconColor).frame(width: 26, height: 28)
-                .background(iconColor.opacity(0.09), in: RoundedRectangle(cornerRadius: 6))
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text(kind.title).font(.system(size: 12.5, weight: .medium))
-                    Spacer(minLength: 4)
+}
+
+private struct ResetMessageRow: View {
+    let signal: ResetSignal
+    let url: URL
+    let chance: ResetChance?
+    @State private var hovering = false
+    private var probabilityColor: Color {
+        switch chance?.tier { case 2: return .orange; case 1: return .blue; default: return .secondary }
+    }
+    private var probabilityScope: String { signal.kind == .direct ? "历史模型" : "综合机会" }
+    private var explanation: String {
+        let basis = signal.kind == .direct ? "直接重置的历史模型估计，置信度低。" : "综合机会包含直接重置或发卡，不能视为单独发卡概率。"
+        return signal.quote + "\n" + basis + "\n点击打开原始消息。"
+    }
+    var body: some View {
+        Link(destination: url) {
+            HStack(spacing: 9) {
+                Image(systemName: signal.kind.symbol).font(.system(size: 16))
+                    .foregroundStyle(.secondary).frame(width: 20).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(signal.kind.title).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.primary)
+                    Text(signal.status).font(.system(size: 10)).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 2)
+                VStack(alignment: .trailing, spacing: 4) {
                     if let chance {
                         Text("24h \(chance.h24)% · 48h \(chance.h48)%")
-                            .font(.system(size: 11, weight: .medium)).foregroundStyle(chanceColor(chance))
-                    } else if signal != nil {
-                        Text(signal?.announced == true ? "已宣布" : "有暗示")
-                            .font(.system(size: 10, weight: .medium)).foregroundStyle(signal?.announced == true ? Color.orange : iconColor)
+                            .font(.system(size: 10.5, weight: .medium)).foregroundStyle(probabilityColor)
+                        Text(probabilityScope).font(.system(size: 10)).foregroundStyle(.secondary)
+                    } else {
+                        Text("概率未提供").font(.system(size: 10)).foregroundStyle(.secondary)
                     }
-                }
-                Text(!fresh ? "等待更新预测" : signal?.status ?? (kind == .direct ? "历史模型估计 · 低置信度" : "暂无明确发卡消息"))
-                    .font(.system(size: 10.5)).foregroundStyle(.secondary)
-            }
-        }.accessibilityElement(children: .combine)
+                }.fixedSize()
+                Image(systemName: "arrow.up.right").font(.system(size: 9, weight: .medium))
+                    .foregroundStyle(.tertiary).accessibilityHidden(true)
+            }.padding(.horizontal, 10).padding(.vertical, 10)
+                .frame(maxWidth: .infinity).contentShape(RoundedRectangle(cornerRadius: 8))
+        }
+        .buttonStyle(ResetMessageStyle(hovering: hovering))
+        .onHover { hovering = $0 }
+        .help(explanation)
+        .accessibilityElement(children: .combine)
+        .accessibilityHint("打开原始消息。" + (signal.kind == .direct ? "概率为历史模型估计。" : "综合机会包含直接重置或发卡。"))
+    }
+}
+
+private struct ResetMessageStyle: ButtonStyle {
+    let hovering: Bool
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background(.primary.opacity(configuration.isPressed ? 0.13 : hovering ? 0.085 : 0.045), in: RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.primary.opacity(hovering ? 0.12 : 0.055)))
     }
 }

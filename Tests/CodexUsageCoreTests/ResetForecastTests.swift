@@ -80,6 +80,20 @@ final class ResetForecastTests: XCTestCase {
         XCTAssertEqual(ResetChance(h24: 30, h48: 60).tier, 1)
         XCTAssertEqual(ResetChance(h24: 60, h48: 77).tier, 2)
     }
+    func testMessageModuleRequiresFreshSignalWithOriginalLink() throws {
+        let forecast = try parse(root())
+        XCTAssertEqual(forecast.linkedSignals(at: now).map(\.kind), [.banked])
+        XCTAssertTrue(forecast.linkedSignals(at: now.addingTimeInterval(1801)).isEmpty)
+        var json = root(); json["tease_signal"] = nil; json["reset_outlook"] = nil
+        let noMessages = try parse(json)
+        XCTAssertNotNil(noMessages.directChance)
+        XCTAssertTrue(noMessages.linkedSignals(at: now).isEmpty)
+        var row = signal("banked")
+        var post = row["post"] as! [String: Any]; post["url"] = nil; row["post"] = post
+        json["tease_signal"] = row
+        XCTAssertEqual(try parse(json).signals.count, 1)
+        XCTAssertTrue(try parse(json).linkedSignals(at: now).isEmpty)
+    }
     func testRefreshDeduplicatesCachesAndPreservesDataOnFailure() throws {
         let queue = DispatchQueue(label: "reset-forecast-test")
         let config = URLSessionConfiguration.ephemeral; config.protocolClasses = [ResetForecastProtocol.self]

@@ -7,7 +7,7 @@ public enum ResetEventKind: String, Codable, CaseIterable {
         switch self { case .direct: return "直接重置"; case .banked: return "发放重置卡"; case .unknown: return "重置相关消息" }
     }
     public var symbol: String {
-        switch self { case .direct: return "arrow.clockwise.circle.fill"; case .banked: return "ticket.fill"; case .unknown: return "questionmark.circle" }
+        switch self { case .direct: return "arrow.clockwise"; case .banked: return "ticket"; case .unknown: return "questionmark.circle" }
     }
 }
 
@@ -40,6 +40,7 @@ public struct ResetForecast: Codable {
         guard isFresh(at: now) else { return [] }
         return signals.filter { $0.expiresAt > now && $0.postedAt <= now.addingTimeInterval(300) }
     }
+    public func linkedSignals(at now: Date) -> [ResetSignal] { activeSignals(at: now).filter { $0.url != nil } }
     public static func parse(_ data: Data, at now: Date = Date()) throws -> ResetForecast {
         guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let updated = date(root["updated_at"]), updated <= now.addingTimeInterval(300),
