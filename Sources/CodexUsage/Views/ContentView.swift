@@ -137,13 +137,6 @@ private struct ResetMessageRow: View {
     let url: URL
     let chance: ResetChance?
     @State private var hovering = false
-    private var probabilityColor: Color {
-        switch chance?.tier { case 2: return .green; case 1: return .yellow; default: return .red }
-    }
-    private var probabilityLevel: String {
-        switch chance?.tier { case 2: return "24 小时概率较高"; case 1: return "24 小时概率中等"; default: return "24 小时概率较低" }
-    }
-    private var probabilityScope: String { signal.kind == .direct ? "历史模型" : "综合机会" }
     private var explanation: String {
         let basis = signal.kind == .direct ? "直接重置的历史模型估计，置信度低。" : "综合机会包含直接重置或发卡，不能视为单独发卡概率。"
         return signal.quote + "\n" + basis + "\n点击打开原始消息。"
@@ -158,16 +151,10 @@ private struct ResetMessageRow: View {
                     Text(signal.status).font(.system(size: 10)).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 2)
-                VStack(alignment: .trailing, spacing: 4) {
+                VStack(alignment: .leading, spacing: 4) {
                     if let chance {
-                        HStack(spacing: 5) {
-                            Circle().fill(probabilityColor).frame(width: 7, height: 7)
-                                .overlay(Circle().strokeBorder(.primary.opacity(0.18), lineWidth: 0.5))
-                                .accessibilityLabel(probabilityLevel)
-                            Text("24h \(chance.h24)% · 48h \(chance.h48)%")
-                                .font(.system(size: 10.5, weight: .medium)).foregroundStyle(.primary)
-                        }
-                        Text(probabilityScope).font(.system(size: 10)).foregroundStyle(.secondary)
+                        probabilityLine(hours: 24, percent: chance.h24)
+                        probabilityLine(hours: 48, percent: chance.h48)
                     } else {
                         Text("概率未提供").font(.system(size: 10)).foregroundStyle(.secondary)
                     }
@@ -182,6 +169,19 @@ private struct ResetMessageRow: View {
         .help(explanation)
         .accessibilityElement(children: .combine)
         .accessibilityHint("打开原始消息。" + (signal.kind == .direct ? "概率为历史模型估计。" : "综合机会包含直接重置或发卡。"))
+    }
+    private func probabilityLine(hours: Int, percent: Int) -> some View {
+        let color: Color = percent >= 60 ? .green : percent >= 30 ? .yellow : .red
+        let level = percent >= 60 ? "较高" : percent >= 30 ? "中等" : "较低"
+        return HStack(spacing: 5) {
+            Circle().fill(color).frame(width: 7, height: 7)
+                .overlay(Circle().strokeBorder(.primary.opacity(0.18), lineWidth: 0.5))
+            Text("\(hours)h").foregroundStyle(.secondary).frame(width: 24, alignment: .leading)
+            Text("\(percent)%").foregroundStyle(.primary).frame(width: 30, alignment: .trailing)
+        }
+        .font(.system(size: 10.5, weight: .medium)).monospacedDigit()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(hours) 小时概率 \(percent)%，\(level)")
     }
 }
 
