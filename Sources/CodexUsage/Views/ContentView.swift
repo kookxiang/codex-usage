@@ -21,11 +21,11 @@ struct ContentView: View {
                         Text("Codex 额度").font(.system(size: 18, weight: .bold)).padding(.bottom, 1)
                         QuotaView(quotas: model.quotas, history: model.history, now: context.date)
                         TokenChartView(days: model.days, serverDays: model.serverDays, pricing: model.pricing)
-                        if let forecast = model.resetForecast, !forecast.linkedSignals(at: context.date).isEmpty {
-                            ResetForecastView(forecast: forecast, signals: forecast.linkedSignals(at: context.date))
-                        }
                         if model.resets?.availableCount != 0 {
                             resetSection(now: context.date)
+                        }
+                        if let forecast = model.resetForecast, !forecast.linkedSignals(at: context.date).isEmpty {
+                            ResetForecastView(forecast: forecast, signals: forecast.linkedSignals(at: context.date))
                         }
                     }.padding(18)
                         .background(GeometryReader { g in Color.clear.preference(key: ContentHeight.self, value: g.size.height) })
@@ -138,7 +138,10 @@ private struct ResetMessageRow: View {
     let chance: ResetChance?
     @State private var hovering = false
     private var probabilityColor: Color {
-        switch chance?.tier { case 2: return .orange; case 1: return .blue; default: return .secondary }
+        switch chance?.tier { case 2: return .green; case 1: return .yellow; default: return .red }
+    }
+    private var probabilityLevel: String {
+        switch chance?.tier { case 2: return "24 小时概率较高"; case 1: return "24 小时概率中等"; default: return "24 小时概率较低" }
     }
     private var probabilityScope: String { signal.kind == .direct ? "历史模型" : "综合机会" }
     private var explanation: String {
@@ -157,8 +160,13 @@ private struct ResetMessageRow: View {
                 Spacer(minLength: 2)
                 VStack(alignment: .trailing, spacing: 4) {
                     if let chance {
-                        Text("24h \(chance.h24)% · 48h \(chance.h48)%")
-                            .font(.system(size: 10.5, weight: .medium)).foregroundStyle(probabilityColor)
+                        HStack(spacing: 5) {
+                            Circle().fill(probabilityColor).frame(width: 7, height: 7)
+                                .overlay(Circle().strokeBorder(.primary.opacity(0.18), lineWidth: 0.5))
+                                .accessibilityLabel(probabilityLevel)
+                            Text("24h \(chance.h24)% · 48h \(chance.h48)%")
+                                .font(.system(size: 10.5, weight: .medium)).foregroundStyle(.primary)
+                        }
                         Text(probabilityScope).font(.system(size: 10)).foregroundStyle(.secondary)
                     } else {
                         Text("概率未提供").font(.system(size: 10)).foregroundStyle(.secondary)
