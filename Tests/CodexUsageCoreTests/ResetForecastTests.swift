@@ -1,0 +1,141 @@
+import XCTest
+@testable import CodexUsageCore
+
+final class ResetForecastTests: XCTestCase {
+    private let now = Date(timeIntervalSince1970: 1_794_480_000)
+    private func stamp(_ date: Date) -> String { ISO8601DateFormatter().string(from: date) }
+    private func signal(_ type: String? = nil, id: String = "post") -> [String: Any] {
+        var row: [String: Any] = ["post": ["id": id, "at": stamp(now.addingTimeInterval(-3600)),
+            "quote": "A possible reset", "url": "https://x.com/thsottiaux/status/123"],
+            "expires_at": stamp(now.addingTimeInterval(3600))]
+        row["reset_type"] = type
+        return row
+    }
+    private func root() -> [String: Any] {
+        ["updated_at": stamp(now), "probabilities": ["raw_24h": 0.18, "raw_48h": 0.33, "rounded_24h": 52, "rounded_48h": 77],
+         "tease_signal": signal(),
+         "reset_outlook": ["scope": "global_or_new_banked", "probabilities": ["rounded_24h": 52, "rounded_48h": 77], "tease_signal": signal("banked")]]
+    }
+    private func parse(_ root: [String: Any]) throws -> ResetForecast {
+        try ResetForecast.parse(JSONSerialization.data(withJSONObject: root), at: now)
+    }
+    func testBankedHintNeverBecomesDirectResetOrStandaloneBankedProbability() throws {
+        let forecast = try parse(root())
+        XCTAssertEqual(forecast.directChance, ResetChance(h24: 18, h48: 33))
+        XCTAssertEqual(forecast.combinedChance, ResetChance(h24: 52, h48: 77))
+        XCTAssertEqual(forecast.signals.count, 1)
+        XCTAssertEqual(forecast.signals.first?.kind, .banked)
+        XCTAssertFalse(try XCTUnwrap(forecast.signals.first).announced)
+    }
+    func testDirectAndBankedSignalsCanCoexist() throws {
+        var json = root()
+        json["official_signal"] = signal("hard", id: "direct")
+        let forecast = try parse(json)
+        XCTAssertEqual(Set(forecast.signals.map(\.kind)), [.direct, .banked])
+        XCTAssertEqual(forecast.signals.first(where: { $0.kind == .direct })?.announced, true)
+    }
+    func testUntypedMessageStaysUnknownEvenWhenScopeIsGlobal() throws {
+        var json = root(); json["reset_outlook"] = nil
+        var row = signal(); row["scope"] = "global"
+        json["tease_signal"] = row
+        XCTAssertEqual(try parse(json).signals.first?.kind, .unknown)
+    }
+    func testExpiredSignalsAndStalePredictionsAreWithdrawn() throws {
+        let forecast = try parse(root())
+        XCTAssertTrue(forecast.isFresh(at: now))
+        XCTAssertFalse(forecast.isFresh(at: now.addingTimeInterval(1801)))
+        XCTAssertTrue(forecast.activeSignals(at: now.addingTimeInterval(1801)).isEmpty)
+        var json = root()
+        var row = signal("banked"); row["expires_at"] = stamp(now)
+        json["tease_signal"] = nil
+        json["reset_outlook"] = ["tease_signal": row]
+        XCTAssertTrue(try parse(json).signals.isEmpty)
+    }
+    func testLandedEventRemovesHintWithoutMixingEventKinds() throws {
+        var json = root()
+        json["last_reset_at"] = stamp(now)
+        XCTAssertEqual(try parse(json).signals.first?.kind, .banked)
+        var outlook = json["reset_outlook"] as! [String: Any]
+        outlook["last_opportunity"] = ["at": stamp(now), "types": ["banked"]]
+        json["reset_outlook"] = outlook
+        XCTAssertTrue(try parse(json).signals.isEmpty)
+    }
+    func testInvalidProbabilitiesAreNotRenderedAndUnsafeLinksAreRemoved() throws {
+        for value: Any in [true, -1.0, 1.1, "0.18"] {
+            var json = root(); json["probabilities"] = ["raw_24h": value, "raw_48h": 0.33]
+            XCTAssertNil(try parse(json).directChance)
+        }
+        var json = root(); json["probabilities"] = ["raw_24h": 0.7, "raw_48h": 0.3]
+        XCTAssertNil(try parse(json).directChance)
+        var row = signal("hard")
+        var post = row["post"] as! [String: Any]; post["url"] = "javascript:alert(1)"; row["post"] = post
+        json["reset_outlook"] = nil; json["tease_signal"] = row
+        XCTAssertNil(try parse(json).signals.first?.url)
+        XCTAssertThrowsError(try ResetForecast.parse(Data("{}".utf8)))
+        json["updated_at"] = stamp(now.addingTimeInterval(301))
+        XCTAssertThrowsError(try parse(json))
+    }
+    func testProbabilityTiers() {
+        XCTAssertEqual(ResetChance(h24: 18, h48: 33).tier, 0)
+        XCTAssertEqual(ResetChance(h24: 30, h48: 60).tier, 1)
+        XCTAssertEqual(ResetChance(h24: 60, h48: 77).tier, 2)
+    }
+    func testRefreshDeduplicatesCachesAndPreservesDataOnFailure() throws {
+        let queue = DispatchQueue(label: "reset-forecast-test")
+        let config = URLSessionConfiguration.ephemeral; config.protocolClasses = [ResetForecastProtocol.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let service = ResetForecastService(directory: directory, queue: queue, session: session)
+        var json = root(); json["updated_at"] = stamp(Date())
+        let data = try JSONSerialization.data(withJSONObject: json)
+        let downloaded = expectation(description: "download")
+        var requests = 0
+        ResetForecastProtocol.handler = { request in
+            requests += 1
+            XCTAssertEqual(request.url, ResetForecast.sourceURL)
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Accept"), "application/json")
+            XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+            return (200, data)
+        }
+        queue.sync {
+            service.onChange = { if !service.refreshing { downloaded.fulfill() } }
+            service.refreshIfNeeded(); service.refreshIfNeeded(force: true)
+        }
+        wait(for: [downloaded], timeout: 3)
+        queue.sync {
+            XCTAssertEqual(requests, 1)
+            XCTAssertNotNil(service.forecast)
+            service.refreshIfNeeded(); XCTAssertFalse(service.refreshing)
+        }
+        let cached = ResetForecastService(directory: directory, queue: queue, session: session)
+        queue.sync { XCTAssertNotNil(cached.forecast); cached.refreshIfNeeded(); XCTAssertFalse(cached.refreshing) }
+        for status in [403, 200] {
+            let failed = expectation(description: "invalid response \(status)")
+            ResetForecastProtocol.handler = { _ in (status, Data("broken".utf8)) }
+            queue.sync {
+                service.onChange = { if !service.refreshing { failed.fulfill() } }
+                service.refreshIfNeeded(force: true)
+            }
+            wait(for: [failed], timeout: 3)
+            queue.sync {
+                XCTAssertNotNil(service.error); XCTAssertNotNil(service.forecast)
+                service.refreshIfNeeded(); XCTAssertFalse(service.refreshing)
+            }
+        }
+        queue.sync { service.stop() }
+    }
+}
+
+private final class ResetForecastProtocol: URLProtocol {
+    static var handler: ((URLRequest) -> (Int, Data))!
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        let (status, data) = Self.handler(request)
+        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: data)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
+}

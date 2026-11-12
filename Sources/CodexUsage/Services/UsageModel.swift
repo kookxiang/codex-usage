@@ -14,6 +14,8 @@ struct ServerCache: Codable { var account: String; var days: [ServerDay]; var re
     @Published var pricingError: String?
     @Published var pricingRefreshing = false
     @Published var pricingBundled = false
+    @Published var resetForecast: ResetForecast?
+    @Published var resetForecastError: String?
     @Published var resets: ResetCredits?
     @Published var updated: Date?
     @Published var error: String?
@@ -31,6 +33,7 @@ struct ServerCache: Codable { var account: String; var days: [ServerDay]; var re
     private func apply(_ state: UsageCollector.State) {
         quotas = state.quotas; history = state.history; days = state.days; serverDays = state.serverDays
         pricing = state.pricing; pricingError = state.pricingError; pricingRefreshing = state.pricingRefreshing; pricingBundled = state.pricingBundled
+        resetForecast = state.resetForecast; resetForecastError = state.resetForecastError
         resets = state.resets; updated = state.updated; error = state.error; refreshing = state.refreshing; scanning = state.scanning; account = state.account
     }
     func refresh() { collector.refresh() }
@@ -44,6 +47,7 @@ final class UsageCollector {
     struct State {
         var quotas: [QuotaSnapshot]; var history: [QuotaSnapshot]; var days: [TokenDay]; var serverDays: [ServerDay]
         var pricing: PricingCatalog?; var pricingError: String?; var pricingRefreshing: Bool; var pricingBundled: Bool
+        var resetForecast: ResetForecast?; var resetForecastError: String?
         var resets: ResetCredits?; var updated: Date?; var error: String?; var refreshing: Bool; var scanning: Bool; var account: String
     }
     var publish: ((State) -> Void)?
@@ -53,6 +57,7 @@ final class UsageCollector {
     private var monitor: SessionMonitor!
     private var client: AppServerClient!
     private var pricing: PricingService!
+    private var resetForecast: ResetForecastService!
     private var aggregator = QuotaAggregator()
     private var timer: DispatchSourceTimer?
     private var account = "server-unattributed"
@@ -97,6 +102,9 @@ final class UsageCollector {
         }
         pricing = PricingService(directory: directory, queue: queue)
         pricing.onChange = { [weak self] in self?.emit() }
+        resetForecast = ResetForecastService(directory: directory, queue: queue)
+        resetForecast.onChange = { [weak self] in self?.emit() }
+        resetForecast.refreshIfNeeded()
         monitor.start(); lastDiscovery = Date(); client.connect(); pricing.refreshIfNeeded(); emit()
         timer = DispatchSource.makeTimerSource(queue: queue)
         timer?.schedule(deadline: .now() + 30, repeating: 30, leeway: .seconds(5))
@@ -108,12 +116,13 @@ final class UsageCollector {
         store.record(q)
         if let merged = aggregator.merge(q), merged.source == .session { updated = max(updated ?? .distantPast, merged.effectiveDate) }
     }
-    func refresh() { queue.async { self.nextRefresh = .distantPast; self.sync() } }
+    func refresh() { queue.async { self.resetForecast.refreshIfNeeded(force: true); self.nextRefresh = .distantPast; self.sync() } }
     func refreshPricing() { queue.async { self.pricing.refreshIfNeeded(force: true) } }
-    func wake() { queue.async { self.pricing.refreshIfNeeded(); self.monitor.discover(); self.lastDiscovery = Date(); if Date().timeIntervalSince(self.updated ?? .distantPast) > 300 { self.sync() }; self.emit() } }
+    func wake() { queue.async { self.resetForecast.refreshIfNeeded(); self.pricing.refreshIfNeeded(); self.monitor.discover(); self.lastDiscovery = Date(); if Date().timeIntervalSince(self.updated ?? .distantPast) > 300 { self.sync() }; self.emit() } }
     func rebuild() { queue.async { self.store.resetTokens(); self.finishedInitialScan = false; self.monitor.discover(rebuild: true); self.emit() } }
-    func stop() { queue.sync { timer?.cancel(); pricing?.stop(); monitor?.stop(); client?.onFailure = nil; client?.stop() } }
+    func stop() { queue.sync { timer?.cancel(); resetForecast?.stop(); pricing?.stop(); monitor?.stop(); client?.onFailure = nil; client?.stop() } }
     private func tick() {
+        resetForecast.refreshIfNeeded()
         pricing.refreshIfNeeded()
         if Date() >= nextRefresh { sync() }
         if Date().timeIntervalSince(lastDiscovery) >= 1800 { monitor.discover(); lastDiscovery = Date() }
@@ -169,6 +178,6 @@ final class UsageCollector {
         let fallbackAccount = all.filter { $0.source == .session }.max(by: { $0.effectiveDate < $1.effectiveDate })?.accountId
         let quotas = (scoped.isEmpty ? all.filter { $0.accountId == fallbackAccount } : scoped).sorted { ($0.windowDuration ?? 0) > ($1.windowDuration ?? 0) }
         let records = store.records.filter { $0.accountId == account || (account == "server-unattributed" && $0.accountId == fallbackAccount) || $0.accountId == "local-unattributed" }
-        publish?(State(quotas: quotas, history: store.history.filter { q in quotas.contains { $0.isSameCycle(as: q) } }, days: TokenStatistics.days(records: records), serverDays: serverDays, pricing: pricing?.catalog, pricingError: pricing?.error, pricingRefreshing: pricing?.refreshing ?? false, pricingBundled: pricing?.usingBundled ?? false, resets: resets, updated: updated, error: error ?? store.warning ?? monitor.warning, refreshing: refreshing, scanning: monitor.isScanning, account: account))
+        publish?(State(quotas: quotas, history: store.history.filter { q in quotas.contains { $0.isSameCycle(as: q) } }, days: TokenStatistics.days(records: records), serverDays: serverDays, pricing: pricing?.catalog, pricingError: pricing?.error, pricingRefreshing: pricing?.refreshing ?? false, pricingBundled: pricing?.usingBundled ?? false, resetForecast: resetForecast?.forecast, resetForecastError: resetForecast?.error, resets: resets, updated: updated, error: error ?? store.warning ?? monitor.warning, refreshing: refreshing, scanning: monitor.isScanning, account: account))
     }
 }

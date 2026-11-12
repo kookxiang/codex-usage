@@ -21,6 +21,9 @@ struct ContentView: View {
                         Text("Codex 额度").font(.system(size: 18, weight: .bold)).padding(.bottom, 1)
                         QuotaView(quotas: model.quotas, history: model.history, now: context.date)
                         TokenChartView(days: model.days, serverDays: model.serverDays, pricing: model.pricing)
+                        if let forecast = model.resetForecast {
+                            ResetForecastView(forecast: forecast, now: context.date)
+                        }
                         if model.resets?.availableCount != 0 {
                             resetSection(now: context.date)
                         }
@@ -92,6 +95,7 @@ struct ContentView: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     if let error = model.pricingError { Text(error).font(.caption).foregroundStyle(.secondary) }
+                    if let error = model.resetForecastError { Text(error).font(.caption).foregroundStyle(.secondary) }
                     Button(model.pricingRefreshing ? "正在更新价格…" : "更新价格") { model.refreshPricing() }.disabled(model.pricingRefreshing)
                     Button("重新扫描本地用量") { model.rebuild(); showingStatus = false }
                 }.padding(14).frame(width: 280)
@@ -110,5 +114,82 @@ struct ContentView: View {
         if model.error != nil { return "\(time) · 同步失败 ⓘ" }
         if let updated = model.updated, now.timeIntervalSince(updated) > 600 { return "\(time) · 数据陈旧 ⓘ" }
         return "更新于 \(time) · \(source)"
+    }
+}
+
+private struct ResetForecastView: View {
+    let forecast: ResetForecast
+    let now: Date
+    @State private var expanded = false
+    private var fresh: Bool { forecast.isFresh(at: now) }
+    private var signals: [ResetSignal] { forecast.activeSignals(at: now) }
+    private func chanceColor(_ chance: ResetChance) -> Color {
+        switch chance.tier { case 2: return .orange; case 1: return .blue; default: return .secondary }
+    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 11) {
+            Button { expanded.toggle() } label: {
+                HStack {
+                    Text("额外重置动态").font(.system(size: 14, weight: .semibold))
+                    Spacer()
+                    Text(fresh ? "第三方预测" : "数据已过期").font(.system(size: 10)).foregroundStyle(.secondary)
+                    Image(systemName: expanded ? "chevron.up" : "chevron.down").font(.system(size: 10)).foregroundStyle(.secondary)
+                }.contentShape(Rectangle())
+            }.buttonStyle(.plain).help("展开消息来源与预测说明")
+                .accessibilityLabel(expanded ? "收起额外重置动态详情" : "展开额外重置动态详情")
+            VStack(spacing: 12) {
+                eventRow(.direct)
+                eventRow(.banked)
+                if signals.contains(where: { $0.kind == .unknown }) { eventRow(.unknown) }
+            }
+            if expanded {
+                VStack(alignment: .leading, spacing: 9) {
+                    ForEach(signals) { signal in
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text(signal.kind.title + " · " + signal.postedAt.formatted(.dateTime.month().day().hour().minute()))
+                                .fontWeight(.medium)
+                            Text(signal.quote).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                            if let url = signal.url { Link("查看原始消息 ↗", destination: url) }
+                        }
+                    }
+                    if fresh, let combined = forecast.combinedChance {
+                        Text("综合机会：24h \(combined.h24)% · 48h \(combined.h48)%\n包含直接重置或发卡，已计入消息暗示；不能视为单独发卡概率。")
+                    }
+                    Text("直接重置会恢复额度；发卡需要自行使用。预测为实验性模型，置信度低，以账户实际同步结果为准。")
+                    HStack {
+                        Link("codex-reset.com ↗", destination: URL(string: "https://codex-reset.com")!)
+                        Spacer()
+                        Text("更新于 " + forecast.updatedAt.formatted(.dateTime.hour().minute()))
+                    }
+                }.font(.system(size: 11)).foregroundStyle(.secondary)
+                    .padding(.top, 2)
+            }
+        }
+    }
+    private func eventRow(_ kind: ResetEventKind) -> some View {
+        let signal = signals.first { $0.kind == kind }
+        let chance = kind == .direct && fresh ? forecast.directChance : nil
+        let iconColor: Color = kind == .banked ? .purple : kind == .direct ? .teal : .secondary
+        return HStack(alignment: .center, spacing: 10) {
+            Image(systemName: kind.symbol).font(.system(size: 17))
+                .foregroundStyle(iconColor).frame(width: 26, height: 28)
+                .background(iconColor.opacity(0.09), in: RoundedRectangle(cornerRadius: 6))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(kind.title).font(.system(size: 12.5, weight: .medium))
+                    Spacer(minLength: 4)
+                    if let chance {
+                        Text("24h \(chance.h24)% · 48h \(chance.h48)%")
+                            .font(.system(size: 11, weight: .medium)).foregroundStyle(chanceColor(chance))
+                    } else if signal != nil {
+                        Text(signal?.announced == true ? "已宣布" : "有暗示")
+                            .font(.system(size: 10, weight: .medium)).foregroundStyle(signal?.announced == true ? Color.orange : iconColor)
+                    }
+                }
+                Text(!fresh ? "等待更新预测" : signal?.status ?? (kind == .direct ? "历史模型估计 · 低置信度" : "暂无明确发卡消息"))
+                    .font(.system(size: 10.5)).foregroundStyle(.secondary)
+            }
+        }.accessibilityElement(children: .combine)
     }
 }
