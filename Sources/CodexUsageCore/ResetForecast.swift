@@ -47,24 +47,26 @@ public struct ResetForecast: Codable {
               root["probabilities"] is [String: Any] else { throw URLError(.cannotParseResponse) }
         let outlook = root["reset_outlook"] as? [String: Any] ?? [:]
         var signals: [String: ResetSignal] = [:]
-        // The nested signal has an explicit reset_type; it overrides the legacy,
-        // untyped copy of the same post. Never infer a direct reset from scope.
-        for container in [root, outlook] {
-            for key in ["tease_signal", "official_signal", "display_signal"] {
-                guard let row = container[key] as? [String: Any],
-                      let signal = signal(row, announced: key != "tease_signal", now: now) else { continue }
-                let landed: Date?
-                switch signal.kind {
-                case .direct: landed = date(root["last_reset_at"])
-                case .banked:
-                    let last = outlook["last_opportunity"] as? [String: Any] ?? [:]
-                    landed = (last["types"] as? [String])?.contains("banked") == true ? date(last["at"]) : nil
-                case .unknown: landed = nil
-                }
-                if let landed, landed >= signal.postedAt { signals.removeValue(forKey: signal.id); continue }
-                if let previous = signals[signal.id], previous.announced && !signal.announced { continue }
-                signals[signal.id] = signal
+        // An explicit null in the combined outlook withdraws the legacy signal.
+        // Fall back only when the nested field is absent, never when it is null.
+        let candidates: [(Any?, Bool)] = [
+            (outlook.keys.contains("tease_signal") ? outlook["tease_signal"] : root["tease_signal"], false),
+            (outlook.keys.contains("display_signal") ? outlook["display_signal"] : root["official_signal"] ?? root["display_signal"], true)
+        ]
+        for (value, announced) in candidates {
+            guard let row = value as? [String: Any],
+                  let signal = signal(row, announced: announced, now: now) else { continue }
+            let landed: Date?
+            switch signal.kind {
+            case .direct: landed = date(root["last_reset_at"])
+            case .banked:
+                let last = outlook["last_opportunity"] as? [String: Any] ?? [:]
+                landed = (last["types"] as? [String])?.contains("banked") == true ? date(last["at"]) : nil
+            case .unknown: landed = nil
             }
+            if let landed, landed >= signal.postedAt { signals.removeValue(forKey: signal.id); continue }
+            if let previous = signals[signal.id], previous.announced && !signal.announced { continue }
+            signals[signal.id] = signal
         }
         let direct = root["probabilities"] as? [String: Any] ?? [:]
         let combined = outlook["probabilities"] as? [String: Any] ?? [:]
@@ -110,6 +112,8 @@ public struct ResetForecast: Codable {
 }
 
 public final class ResetForecastService {
+    private struct Cache: Codable { var parsingVersion: Int; var forecast: ResetForecast }
+    private static let parsingVersion = 2
     public private(set) var forecast: ResetForecast?
     public private(set) var error: String?
     public private(set) var refreshing = false
@@ -122,8 +126,9 @@ public final class ResetForecastService {
     private var failures = 0
     public init(directory: URL, queue: DispatchQueue, session: URLSession = .shared) {
         self.queue = queue; self.session = session; cacheURL = directory.appendingPathComponent("reset-forecast.json")
-        if let data = try? Data(contentsOf: cacheURL), let cached = try? JSONDecoder().decode(ResetForecast.self, from: data) {
-            forecast = cached; nextAttempt = cached.checkedAt.addingTimeInterval(600)
+        if let data = try? Data(contentsOf: cacheURL), let cached = try? JSONDecoder().decode(Cache.self, from: data),
+           cached.parsingVersion == Self.parsingVersion {
+            forecast = cached.forecast; nextAttempt = cached.forecast.checkedAt.addingTimeInterval(600)
         }
     }
     public func refreshIfNeeded(force: Bool = false, now: Date = Date()) {
@@ -146,7 +151,7 @@ public final class ResetForecastService {
                 self.nextAttempt = Date().addingTimeInterval(600)
                 do {
                     try FileManager.default.createDirectory(at: self.cacheURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-                    try JSONEncoder().encode(parsed).write(to: self.cacheURL, options: .atomic)
+                    try JSONEncoder().encode(Cache(parsingVersion: Self.parsingVersion, forecast: parsed)).write(to: self.cacheURL, options: .atomic)
                 } catch { self.error = "重置动态已更新，但缓存写入失败" }
             }
         }

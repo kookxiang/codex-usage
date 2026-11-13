@@ -60,6 +60,37 @@ final class ResetForecastTests: XCTestCase {
         json["reset_outlook"] = outlook
         XCTAssertTrue(try parse(json).signals.isEmpty)
     }
+    func testWithdrawnBankedHintDoesNotFallBackToLegacyUntypedPost() throws {
+        // Captured response shape after the Nov 13 banked grant: legacy hint
+        // remains, but the combined outlook explicitly withdraws both signals.
+        var json = root()
+        json["reset_outlook"] = [
+            "scope": "global_or_new_banked", "tease_signal": NSNull(), "display_signal": NSNull(),
+            "last_opportunity": ["at": stamp(now), "types": ["banked"]]
+        ]
+        XCTAssertTrue(try parse(json).linkedSignals(at: now).isEmpty)
+    }
+    func testExplicitNullWithdrawsSignalsEvenWithoutLandingMetadata() throws {
+        var json = root(); json["official_signal"] = signal("hard", id: "announced")
+        json["reset_outlook"] = ["tease_signal": NSNull(), "display_signal": NSNull()]
+        XCTAssertTrue(try parse(json).signals.isEmpty)
+    }
+    func testMissingNestedSignalFieldsKeepLegacyFallback() throws {
+        var json = root(); json["tease_signal"] = signal("banked")
+        json["official_signal"] = signal("hard", id: "announced")
+        json["reset_outlook"] = ["scope": "global_or_new_banked"]
+        let signals = try parse(json).signals
+        XCTAssertEqual(Set(signals.map(\.kind)), [.direct, .banked])
+        XCTAssertEqual(signals.count, 2)
+    }
+    func testOldParsedCacheIsNotReusedAfterWithdrawalFix() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let legacy = try parse(root())
+        try JSONEncoder().encode(legacy).write(to: directory.appendingPathComponent("reset-forecast.json"))
+        let service = ResetForecastService(directory: directory, queue: DispatchQueue(label: "legacy-reset-cache"))
+        XCTAssertNil(service.forecast) // fetch again instead of showing old, already-parsed signals
+    }
     func testInvalidProbabilitiesAreNotRenderedAndUnsafeLinksAreRemoved() throws {
         for value: Any in [true, -1.0, 1.1, "0.18"] {
             var json = root(); json["probabilities"] = ["raw_24h": value, "raw_48h": 0.33]

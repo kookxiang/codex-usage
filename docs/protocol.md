@@ -25,8 +25,10 @@
 
 - 顶层 `probabilities.raw_24h/raw_48h` 为直接全局重置的历史模型估计（0–1）；顶层 `rounded_*` 可能包含发卡暗示带来的展示下限，不能用于直接重置。
 - `reset_outlook.scope == global_or_new_banked` 是直接重置或新增重置卡的综合展望，`rounded_*`（0–100）在发卡或未分类消息卡右侧按 24h、48h 分两行显示，悬停和无障碍提示说明统计范围。没有单独的发卡概率，不反推或拆分综合数值。
-- `reset_outlook.tease_signal.reset_type == banked` 为发卡暗示；同一来源 ID 的嵌套结构优先于顶层缺少类型的兼容副本。只根据显式 `reset_type/reset_kind` 分类，不依据全局 scope 或推文关键词猜测。
+- `reset_outlook.tease_signal.reset_type == banked` 为发卡暗示。嵌套 `tease_signal` / `display_signal` 字段存在时具有权威性，包含明确的 `null`（消息已撤下）；只有字段缺失时才回退到顶层兼容字段。只根据显式 `reset_type/reset_kind` 分类，不依据全局 scope 或推文关键词猜测。
 - 已宣布消息仍不等于账户到账。`last_reset_at` 仅撤下已落地的直接重置暗示；`last_opportunity.types` 包含 banked 时才用其时间撤下发卡暗示。第三方数据不会改写额度历史或增加本账户重置卡数。
 - 消息使用 `expires_at` 或宣布窗口的 `end_at`，缺失时最多保留发帖后 60 小时。接口数据超过 30 分钟时不继续展示概率和信号。字段变化、离线和 403 不影响官方用量采集。
 
 消息卡仅展示有效且带原始消息链接的信号；纯模型概率不会单独生成卡片。没有可点击消息时隐藏整个模块。卡片整行通过 Link 打开经校验的原始 URL，不再展开详情。
+
+2026-11-13 发卡后的实际响应仍保留顶层旧暗示，但 `reset_outlook.tease_signal` 和 `display_signal` 已为 null，`last_opportunity` 记录 2026-11-12 22:28:26 UTC 的 banked 落地。回归测试覆盖此形状，防止已撤下的消息退化为「类型未明」后继续展示。已解析预测缓存带解析版本号；旧版无版本缓存不再使用，启动重新获取，避免缓存恢复旧提示。
