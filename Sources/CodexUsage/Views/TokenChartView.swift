@@ -35,6 +35,19 @@ struct TokenChartView: View {
         if showCost { return amount(selected.flatMap { costs[$0] } ?? totalCost) }
         return UsageFormat.tokens(activeDay?.counts.total ?? displayedDays.reduce(0) { $0 + $1.counts.total })
     }
+    private func sortedModels(_ models: [String: TokenCounts]) -> [(key: String, value: TokenCounts)] {
+        models.sorted { lhs, rhs in
+            if showCost {
+                let left = CostEstimate(models: [lhs.key: lhs.value], catalog: pricing)
+                let right = CostEstimate(models: [rhs.key: rhs.value], catalog: pricing)
+                if left.hasAmount != right.hasAmount { return left.hasAmount }
+                if left.usd != right.usd { return left.usd > right.usd }
+            } else if lhs.value.total != rhs.value.total {
+                return lhs.value.total > rhs.value.total
+            }
+            return lhs.key < rhs.key
+        }
+    }
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
@@ -81,7 +94,7 @@ struct TokenChartView: View {
             .accessibilityHint("左右方向键选择日期，Escape 取消选择")
             if let selected, let local = days.first(where: { $0.date == selected }) {
                 VStack(alignment: .leading, spacing: 7) {
-                    ForEach(local.models.sorted { $0.value.total > $1.value.total }, id: \.key) { model, counts in
+                    ForEach(sortedModels(local.models), id: \.key) { model, counts in
                         HStack { Text(model).lineLimit(1); Spacer(); Text(showCost ? amount(CostEstimate(models: [model: counts], catalog: pricing)) : UsageFormat.tokens(counts.total)).foregroundStyle(.secondary) }
                             .help("输入 \(counts.input) · 缓存输入 \(counts.cachedInput) · 输出 \(counts.output) · 推理输出 \(counts.reasoningOutput)")
                     }
