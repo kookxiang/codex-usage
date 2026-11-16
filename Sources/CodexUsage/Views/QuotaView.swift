@@ -54,7 +54,6 @@ struct QuotaView: View {
             if let quota, let start = quota.cycleStart, let end = quota.resetsAt {
                 quotaChart(quota, start: start, end: end)
                     .help("重置于 \(UsageFormat.localDate(end))\n周期起点缺少记录时按 100% 绘制参考起点，不计入真实采样或预测。\n灰色虚线为匀速参考；预测为全周期线性趋势估计。")
-                Text("重置于 \(UsageFormat.localDate(end))").font(.system(size: 10)).foregroundStyle(.tertiary)
             } else {
                 RoundedRectangle(cornerRadius: 7).stroke(.primary.opacity(0.12)).overlay {
                     Text("等待真实额度记录").font(.caption).foregroundStyle(.secondary)
