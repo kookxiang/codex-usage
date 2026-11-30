@@ -1,5 +1,8 @@
 import SwiftUI
 import CodexUsageCore
+#if !SWIFT_PACKAGE
+import Sparkle
+#endif
 
 private struct ContentHeight: PreferenceKey {
     static var defaultValue: CGFloat = 0
@@ -10,6 +13,9 @@ struct ContentView: View {
     @ObservedObject var model: UsageModel
     var maxHeight: CGFloat
     var resize: (CGFloat) -> Void
+#if !SWIFT_PACKAGE
+    var softwareUpdates: SoftwareUpdates?
+#endif
     @State private var contentHeight: CGFloat = 430
     @State private var expanded = false
     @State private var showingStatus = false
@@ -98,9 +104,18 @@ struct ContentView: View {
                     if let error = model.resetForecastError { Text(error).font(.caption).foregroundStyle(.secondary) }
                     Button(model.pricingRefreshing ? "正在更新价格…" : "更新价格") { model.refreshPricing() }.disabled(model.pricingRefreshing)
                     Button("重新扫描本地用量") { model.rebuild(); showingStatus = false }
+#if !SWIFT_PACKAGE
+                    if let softwareUpdates {
+                        Divider()
+                        SoftwareUpdateControls(updater: softwareUpdates.controller.updater)
+                    }
+#endif
                 }.padding(14).frame(width: 280)
             }
             Spacer(minLength: 0)
+#if !SWIFT_PACKAGE
+            if let softwareUpdates { PendingUpdateButton(updates: softwareUpdates) }
+#endif
             Button { model.refresh() } label: {
                 Image(systemName: "arrow.clockwise").font(.system(size: 16)).symbolEffect(.pulse, options: .repeating, isActive: model.refreshing)
             }.disabled(model.refreshing).help("刷新额度（⌘R）").keyboardShortcut("r", modifiers: .command)
@@ -116,6 +131,39 @@ struct ContentView: View {
         return "更新于 \(time) · \(source)"
     }
 }
+
+#if !SWIFT_PACKAGE
+private struct PendingUpdateButton: View {
+    @ObservedObject var updates: SoftwareUpdates
+
+    var body: some View {
+        if let version = updates.pendingVersion {
+            Button { updates.controller.checkForUpdates(nil) } label: {
+                Image(systemName: "arrow.down.circle")
+            }
+            .help("更新 Codex Usage 至 " + version)
+            .accessibilityLabel("查看 Codex Usage 更新 " + version)
+        }
+    }
+}
+
+private struct SoftwareUpdateControls: View {
+    let updater: SPUUpdater
+    @State private var canCheck = false
+    @State private var automaticChecks = false
+
+    var body: some View {
+        Button("检查软件更新…") { updater.checkForUpdates() }
+            .disabled(!canCheck)
+            .onReceive(updater.publisher(for: \.canCheckForUpdates)) { canCheck = $0 }
+        Toggle("自动检查软件更新", isOn: Binding(
+            get: { automaticChecks },
+            set: { updater.automaticallyChecksForUpdates = $0 }
+        ))
+        .onReceive(updater.publisher(for: \.automaticallyChecksForUpdates)) { automaticChecks = $0 }
+    }
+}
+#endif
 
 private struct ResetForecastView: View {
     let forecast: ResetForecast

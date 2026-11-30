@@ -4,7 +4,7 @@
 
 ## 编译运行
 
-直接用 Xcode 打开 `CodexUsage.xcodeproj`，选择 **CodexUsage → My Mac** 运行。项目只使用本地 Swift Package，没有第三方 Swift 依赖。应用设置 `LSUIElement`，不显示 Dock 图标。
+直接用 Xcode 打开 `CodexUsage.xcodeproj`，选择 **CodexUsage → My Mac** 运行。Xcode 应用通过 Swift Package Manager 集成 Sparkle。应用设置 `LSUIElement`，不显示 Dock 图标。
 
 ```sh
 ./script/build_and_run.sh --verify
@@ -17,7 +17,7 @@ swift test
 
 ## 发布 macOS 版本
 
-在 GitHub 仓库的 **Settings → Secrets and variables → Actions → Repository secrets** 中配置以下四项，名称与 `bambu-companion` 一致。
+在 GitHub 仓库的 **Settings → Secrets and variables → Actions → Repository secrets** 中配置以下签名和公证凭据。
 
 | Secret | 值 |
 | --- | --- |
@@ -25,6 +25,7 @@ swift test
 | `APPLE_DEVELOPER_CERTIFICATE_PASSWORD` | 导出该 `.p12` 时设置的密码 |
 | `APPLE_DEVELOPER_APP_USERNAME` | 用于 Apple 公证的 Apple 账户邮箱 |
 | `APPLE_DEVELOPER_APP_PASSWORD` | 在 Apple 账户中生成的 App 专用密码，用于公证 |
+| `SPARKLE_PRIVATE_KEY` | Codex Usage 专用 Sparkle EdDSA 私钥，由发布维护者从本机钥匙串配置 |
 
 签名身份和公证账户使用项目的 Apple Developer Team `84GS944T65`。上传 Release 使用 GitHub Actions 自动提供的 `GITHUB_TOKEN`。
 
@@ -32,6 +33,19 @@ swift test
 
 - 推送到 `master` 时，工作流将 `ci` 标签移到本次构建的提交，更新同一个公开预发布。下载地址固定为 [CodexUsage-ci-macOS.zip](https://github.com/kookxiang/codex-usage/releases/download/ci/CodexUsage-ci-macOS.zip)。
 - 推送版本标签（如 `v1.2.3`）时，工作流将 `CodexUsage-1.2.3-macOS.zip` 上传到对应版本的草稿 Release。在 GitHub Releases 页面检查附件后，点击 **Publish release** 公开发布。
+
+### Sparkle 自动更新
+
+首次配置时，在本机解析 Xcode 依赖并生成该项目专用的密钥对。请保留钥匙串里的密钥，后续版本使用同一对密钥签名。
+
+```sh
+xcodebuild -resolvePackageDependencies -project CodexUsage.xcodeproj -scheme CodexUsage -derivedDataPath .build/xcode
+.build/xcode/SourcePackages/artifacts/sparkle/Sparkle/bin/generate_keys --account com.kookxiang.CodexUsage
+```
+
+将输出中 `SUPublicEDKey` 的 Base64 公钥保存为 Actions **Variables** 中的 `SPARKLE_PUBLIC_KEY`。在「钥匙串访问」中找到账号为 `com.kookxiang.CodexUsage` 的「Private key for signing Sparkle updates」，将该条目的密码直接保存到这个仓库的 `SPARKLE_PRIVATE_KEY` Secret。发布工作流会把公钥写入 App，用对应私钥签署公证后的 ZIP，并将包含签名的 `appcast.xml` 与 ZIP 一起上传。
+
+首次从 GitHub 安装含 Sparkle 的版本后，点击面板底部的更新时间可手动检查软件更新或开关自动检查。CI 安装包跟随 `ci` 预发布，正式安装包跟随 GitHub 的 Latest Release。每次 Actions 构建使用递增的运行编号，CI 用户也能收到同一营销版本的新构建。
 
 ## 界面交互
 

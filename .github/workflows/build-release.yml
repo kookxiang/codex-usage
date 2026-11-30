@@ -32,18 +32,26 @@ jobs:
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then
             version=${GITHUB_REF_NAME#v}
             asset_version=$version
+            release_tag=$GITHUB_REF_NAME
+            feed_path=latest/download
           else
             version=$(xcodebuild -project CodexUsage.xcodeproj -scheme CodexUsage -configuration Release \
               -destination 'generic/platform=macOS' -showBuildSettings -json |
               jq -er '.[] | select(.target == "CodexUsage") | .buildSettings.MARKETING_VERSION')
             asset_version=ci
+            release_tag=ci
+            feed_path=download/ci
           fi
           if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "Expected a release version such as 1.2.3" >&2
             exit 1
           fi
           echo "VERSION=$version" >> "$GITHUB_ENV"
-          echo "ZIP_PATH=$RUNNER_TEMP/CodexUsage-$asset_version-macOS.zip" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/release"
+          echo "ZIP_PATH=$RUNNER_TEMP/release/CodexUsage-$asset_version-macOS.zip" >> "$GITHUB_ENV"
+          echo "APPCAST_PATH=$RUNNER_TEMP/release/appcast.xml" >> "$GITHUB_ENV"
+          echo "RELEASE_TAG=$release_tag" >> "$GITHUB_ENV"
+          echo "FEED_URL=https://github.com/$GITHUB_REPOSITORY/releases/$feed_path/appcast.xml" >> "$GITHUB_ENV"
           echo "APP_PATH=$RUNNER_TEMP/CodexUsage.xcarchive/Products/Applications/CodexUsage.app" >> "$GITHUB_ENV"
 
       - name: Run Swift package tests
@@ -56,10 +64,14 @@ jobs:
           p12-password: ${{ secrets.APPLE_DEVELOPER_CERTIFICATE_PASSWORD }}
 
       - name: Archive and verify universal app
+        env:
+          SPARKLE_PUBLIC_KEY: ${{ vars.SPARKLE_PUBLIC_KEY }}
         run: |
+          : "${SPARKLE_PUBLIC_KEY:?Set the SPARKLE_PUBLIC_KEY repository variable}"
           xcodebuild archive \
             -project CodexUsage.xcodeproj -scheme CodexUsage -configuration Release \
             -destination 'generic/platform=macOS' -archivePath "$RUNNER_TEMP/CodexUsage.xcarchive" \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" SPARKLE_FEED_URL="$FEED_URL" SPARKLE_PUBLIC_KEY="$SPARKLE_PUBLIC_KEY" \
             CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="Developer ID Application" DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
             OTHER_CODE_SIGN_FLAGS=--timestamp 'ARCHS=arm64 x86_64' ONLY_ACTIVE_ARCH=NO \
             MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER"
@@ -70,6 +82,20 @@ jobs:
               exit 1
             fi
           done
+          test "$(plutil -extract SUFeedURL raw "$APP_PATH/Contents/Info.plist")" = "$FEED_URL"
+          test "$(plutil -extract SUPublicEDKey raw "$APP_PATH/Contents/Info.plist")" = "$SPARKLE_PUBLIC_KEY"
+          # Re-sign Sparkle's bundled helpers inside out before notarization.
+          framework="$APP_PATH/Contents/Frameworks/Sparkle.framework"
+          components="$framework/Versions/Current"
+          identity=$(codesign -dv --verbose=2 "$APP_PATH" 2>&1 | sed -n '/^Authority=/{s/^Authority=//;p;}' | head -n 1)
+          [[ "$identity" == "Developer ID Application: "*" ($APPLE_TEAM_ID)" ]]
+          sign=(--force --sign "$identity" --options runtime --timestamp)
+          codesign "${sign[@]}" "$components/XPCServices/Installer.xpc"
+          codesign "${sign[@]}" --preserve-metadata=entitlements "$components/XPCServices/Downloader.xpc"
+          codesign "${sign[@]}" "$components/Autoupdate"
+          codesign "${sign[@]}" "$components/Updater.app"
+          codesign "${sign[@]}" "$framework"
+          codesign "${sign[@]}" --preserve-metadata=entitlements "$APP_PATH"
           codesign --verify --deep --strict --verbose=2 "$APP_PATH"
           ditto -c -k --keepParent --sequesterRsrc "$APP_PATH" "$RUNNER_TEMP/submission.zip"
 
@@ -94,6 +120,20 @@ jobs:
       - name: Package notarized app
         run: ditto -c -k --keepParent --sequesterRsrc "$APP_PATH" "$ZIP_PATH"
 
+      - name: Sign update and generate appcast
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: |
+          : "${SPARKLE_PRIVATE_KEY:?Configure the Codex Usage Sparkle signing secret}"
+          tool="$RUNNER_TEMP/DerivedData/SourcePackages/artifacts/sparkle/Sparkle/bin/generate_appcast"
+          prefix="https://github.com/$GITHUB_REPOSITORY/releases/download/$RELEASE_TAG/"
+          printf '%s' "$SPARKLE_PRIVATE_KEY" | "$tool" --ed-key-file - \
+            --download-url-prefix "$prefix" -o "$APPCAST_PATH" "$RUNNER_TEMP/release"
+          enclosure='/rss/channel/item/enclosure'
+          test "$(xmllint --xpath "string($enclosure/@url)" "$APPCAST_PATH")" = "$prefix${ZIP_PATH##*/}"
+          test -n "$(xmllint --xpath "string($enclosure/@*[local-name()='edSignature'])" "$APPCAST_PATH")"
+          test "$(xmllint --xpath "string(/rss/channel/item/*[local-name()='version'])" "$APPCAST_PATH")" = "$GITHUB_RUN_NUMBER"
+
       - name: Update rolling CI prerelease
         if: github.ref == 'refs/heads/master'
         env:
@@ -109,9 +149,10 @@ jobs:
           details=(--title "CI build $VERSION ($GITHUB_RUN_NUMBER)" --notes "Notarized build from master commit $GITHUB_SHA." --prerelease --latest=false)
           if gh release view ci > /dev/null; then
             gh release upload ci "$ZIP_PATH" --clobber
+            gh release upload ci "$APPCAST_PATH" --clobber
             gh release edit ci "${details[@]}" --draft=false
           else
-            gh release create ci "$ZIP_PATH" "${details[@]}" --verify-tag
+            gh release create ci "$ZIP_PATH" "$APPCAST_PATH" "${details[@]}" --verify-tag
           fi
 
       - name: Upload ZIP to draft release
@@ -124,7 +165,7 @@ jobs:
               echo "Release $GITHUB_REF_NAME is already published" >&2
               exit 1
             fi
-            gh release upload "$GITHUB_REF_NAME" "$ZIP_PATH" --clobber
+            gh release upload "$GITHUB_REF_NAME" "$ZIP_PATH" "$APPCAST_PATH" --clobber
           else
-            gh release create "$GITHUB_REF_NAME" "$ZIP_PATH" --draft --verify-tag --generate-notes --title "$GITHUB_REF_NAME"
+            gh release create "$GITHUB_REF_NAME" "$ZIP_PATH" "$APPCAST_PATH" --draft --verify-tag --generate-notes --title "$GITHUB_REF_NAME"
           fi

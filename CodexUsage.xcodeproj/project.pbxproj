@@ -17,6 +17,7 @@
 		BD0C6DE232D8093E21E04BA6 /* Sources/CodexUsage/Views/QuotaView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E12D5F0B1B7DC24CD64C9B3 /* Sources/CodexUsage/Views/QuotaView.swift */; };
 		C6F4D5CBE9CC11F4677DB2BD /* Sources/CodexUsage/Views/ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 81CAAA2CFAF7E90C6F6429B2 /* Sources/CodexUsage/Views/ContentView.swift */; };
 		F73CEFF7A211FCEF80478B68 /* Sources/CodexUsage/Views/Format.swift in Sources */ = {isa = PBXBuildFile; fileRef = 73D9CB1D443D1ED0BFFE7F3B /* Sources/CodexUsage/Views/Format.swift */; };
+		A90100000000000000000004 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = A90100000000000000000005 /* Sparkle */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -37,6 +38,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A90100000000000000000004 /* Sparkle in Frameworks */,
 				4F0AA52D656A3D75867F784B /* CodexUsageCore in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -85,6 +87,7 @@
 			);
 			name = CodexUsage;
 			packageProductDependencies = (
+				A90100000000000000000005 /* Sparkle */,
 				94A0426E8D3203DA5468CCF0 /* CodexUsageCore */,
 			);
 			productName = CodexUsage;
@@ -109,6 +112,7 @@
 			);
 			mainGroup = DC76E9F0C0006E8F919E0C51;
 			packageReferences = (
+				A90100000000000000000006 /* XCRemoteSwiftPackageReference "Sparkle" */,
 				4FF15B936B8851E2CAA578B9 /* XCLocalSwiftPackageReference "." */,
 			);
 			productRefGroup = FBDC4F23F93125BBEEAE800C /* Products */;
@@ -170,6 +174,8 @@
 				ENABLE_APP_SANDBOX = NO;
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Resources/UpdaterInfo.plist;
+				SPARKLE_FEED_URL = "https://github.com/kookxiang/codex-usage/releases/latest/download/appcast.xml";
 				INFOPLIST_KEY_CFBundleDisplayName = "Codex Usage";
 				INFOPLIST_KEY_LSUIElement = YES;
 				INFOPLIST_KEY_NSPrincipalClass = NSApplication;
@@ -200,6 +206,8 @@
 				ENABLE_APP_SANDBOX = NO;
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Resources/UpdaterInfo.plist;
+				SPARKLE_FEED_URL = "https://github.com/kookxiang/codex-usage/releases/latest/download/appcast.xml";
 				INFOPLIST_KEY_CFBundleDisplayName = "Codex Usage";
 				INFOPLIST_KEY_LSUIElement = YES;
 				INFOPLIST_KEY_NSPrincipalClass = NSApplication;
@@ -255,11 +263,24 @@
 		};
 /* End XCLocalSwiftPackageReference section */
 
+/* Begin XCRemoteSwiftPackageReference section */
+		A90100000000000000000006 /* XCRemoteSwiftPackageReference "Sparkle" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/sparkle-project/Sparkle";
+			requirement = {kind = exactVersion; version = 2.10.1; };
+		};
+/* End XCRemoteSwiftPackageReference section */
+
 /* Begin XCSwiftPackageProductDependency section */
 		94A0426E8D3203DA5468CCF0 /* CodexUsageCore */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = 4FF15B936B8851E2CAA578B9 /* XCLocalSwiftPackageReference "." */;
 			productName = CodexUsageCore;
+		};
+		A90100000000000000000005 /* Sparkle */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A90100000000000000000006 /* XCRemoteSwiftPackageReference "Sparkle" */;
+			productName = Sparkle;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

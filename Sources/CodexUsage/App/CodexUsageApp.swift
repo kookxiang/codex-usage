@@ -2,6 +2,9 @@ import AppKit
 import SwiftUI
 import Combine
 import CodexUsageCore
+#if !SWIFT_PACKAGE
+import Sparkle
+#endif
 
 @main struct CodexUsageApp {
     @MainActor static func main() {
@@ -36,9 +39,15 @@ import CodexUsageCore
             Task { @MainActor in self?.updatePopoverAppearance() }
         }
         let height = (NSScreen.main?.visibleFrame.height ?? 800) - 45
-        let root = ContentView(model: model, maxHeight: height) { [weak self] height in
+        var root = ContentView(model: model, maxHeight: height) { [weak self] height in
             self?.popover.contentSize = NSSize(width: 360, height: height)
         }
+#if !SWIFT_PACKAGE
+        if let key = Bundle.main.object(forInfoDictionaryKey: "SUPublicEDKey") as? String,
+           Data(base64Encoded: key)?.count == 32 {
+            root.softwareUpdates = SoftwareUpdates()
+        }
+#endif
         let host = NSHostingController(rootView: root)
         host.sizingOptions = [.preferredContentSize]
         popover.contentViewController = host; popover.contentSize = NSSize(width: 360, height: 500)
@@ -62,3 +71,32 @@ import CodexUsageCore
     }
     func applicationWillTerminate(_ notification: Notification) { model?.stop() }
 }
+
+#if !SWIFT_PACKAGE
+@MainActor
+final class SoftwareUpdates: NSObject, ObservableObject, @preconcurrency SPUStandardUserDriverDelegate {
+    private(set) lazy var controller = SPUStandardUpdaterController(
+        startingUpdater: false, updaterDelegate: nil, userDriverDelegate: self
+    )
+    @Published private(set) var pendingVersion: String?
+
+    override init() {
+        super.init()
+        controller.startUpdater()
+    }
+
+    var supportsGentleScheduledUpdateReminders: Bool { true }
+
+    func standardUserDriverWillHandleShowingUpdate(_ handleShowingUpdate: Bool, forUpdate update: SUAppcastItem, state: SPUUserUpdateState) {
+        if !state.userInitiated { pendingVersion = update.displayVersionString }
+    }
+
+    func standardUserDriverDidReceiveUserAttention(forUpdate update: SUAppcastItem) {
+        pendingVersion = nil
+    }
+
+    func standardUserDriverWillFinishUpdateSession() {
+        pendingVersion = nil
+    }
+}
+#endif
