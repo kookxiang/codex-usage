@@ -2,6 +2,8 @@ name: Build macOS release
 
 on:
   push:
+    branches:
+      - master
     tags:
       - 'v*.*.*'
 
@@ -27,11 +29,21 @@ jobs:
 
       - name: Read release version
         run: |
-          if [[ ! "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "Expected a version tag such as v1.2.3" >&2
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            version=${GITHUB_REF_NAME#v}
+            asset_version=$version
+          else
+            version=$(xcodebuild -project CodexUsage.xcodeproj -scheme CodexUsage -configuration Release \
+              -destination 'generic/platform=macOS' -showBuildSettings -json |
+              jq -er '.[] | select(.target == "CodexUsage") | .buildSettings.MARKETING_VERSION')
+            asset_version=ci
+          fi
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Expected a release version such as 1.2.3" >&2
             exit 1
           fi
-          echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "ZIP_PATH=$RUNNER_TEMP/CodexUsage-$asset_version-macOS.zip" >> "$GITHUB_ENV"
           echo "APP_PATH=$RUNNER_TEMP/CodexUsage.xcarchive/Products/Applications/CodexUsage.app" >> "$GITHUB_ENV"
 
       - name: Run Swift package tests
@@ -73,18 +85,40 @@ jobs:
           xcrun stapler validate "$APP_PATH"
           spctl --assess --type execute --verbose=2 "$APP_PATH"
 
-      - name: Upload ZIP to draft release
+      - name: Package notarized app
+        run: ditto -c -k --keepParent --sequesterRsrc "$APP_PATH" "$ZIP_PATH"
+
+      - name: Update rolling CI prerelease
+        if: github.ref == 'refs/heads/master'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          zip="$RUNNER_TEMP/CodexUsage-$VERSION-macOS.zip"
-          ditto -c -k --keepParent --sequesterRsrc "$APP_PATH" "$zip"
+          refs="repos/$GITHUB_REPOSITORY/git/refs"
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/ci" > /dev/null; then
+            gh api --method PATCH "$refs/tags/ci" -f sha="$GITHUB_SHA" -F force=true > /dev/null
+          else
+            gh api --method POST "$refs" -f ref=refs/tags/ci -f sha="$GITHUB_SHA" > /dev/null
+          fi
+
+          details=(--title "CI build $VERSION ($GITHUB_RUN_NUMBER)" --notes "Notarized build from master commit $GITHUB_SHA." --prerelease --latest=false)
+          if gh release view ci > /dev/null; then
+            gh release upload ci "$ZIP_PATH" --clobber
+            gh release edit ci "${details[@]}" --draft=false
+          else
+            gh release create ci "$ZIP_PATH" "${details[@]}" --verify-tag
+          fi
+
+      - name: Upload ZIP to draft release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
           if draft=$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq '.isDraft'); then
             if [[ "$draft" != true ]]; then
               echo "Release $GITHUB_REF_NAME is already published" >&2
               exit 1
             fi
-            gh release upload "$GITHUB_REF_NAME" "$zip" --clobber
+            gh release upload "$GITHUB_REF_NAME" "$ZIP_PATH" --clobber
           else
-            gh release create "$GITHUB_REF_NAME" "$zip" --draft --verify-tag --generate-notes --title "$GITHUB_REF_NAME"
+            gh release create "$GITHUB_REF_NAME" "$ZIP_PATH" --draft --verify-tag --generate-notes --title "$GITHUB_REF_NAME"
           fi

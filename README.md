@@ -28,7 +28,10 @@ swift test
 
 签名身份和公证账户使用项目的 Apple Developer Team `84GS944T65`。上传 Release 使用 GitHub Actions 自动提供的 `GITHUB_TOKEN`。
 
-推送指向待发布提交的版本标签（如 `v1.2.3`）会触发工作流。测试通过后，工作流构建 Intel 和 Apple Silicon 通用 App，完成 Developer ID 签名、公证和票据装订，再将 `CodexUsage-1.2.3-macOS.zip` 上传到同名标签的草稿 Release。在 GitHub Releases 页面检查附件后，点击 **Publish release** 公开发布。
+推送到 `master` 或推送版本标签都会运行测试，构建 Intel 和 Apple Silicon 通用 App，并完成 Developer ID 签名、公证和票据装订。
+
+- 推送到 `master` 时，工作流将 `ci` 标签移到本次构建的提交，更新同一个公开预发布。下载地址固定为 [CodexUsage-ci-macOS.zip](https://github.com/kookxiang/codex-usage/releases/download/ci/CodexUsage-ci-macOS.zip)。
+- 推送版本标签（如 `v1.2.3`）时，工作流将 `CodexUsage-1.2.3-macOS.zip` 上传到对应版本的草稿 Release。在 GitHub Releases 页面检查附件后，点击 **Publish release** 公开发布。
 
 ## 界面交互
 
@@ -99,6 +102,6 @@ python3 script/probe_app_server.py
 python3 script/probe_app_server.py --proxy
 ```
 
-真实采样、UI 验证与性能边界见 [docs/validation.md](docs/validation.md)，协议研究见 [docs/protocol.md](docs/protocol.md)。长时间休眠与连续多日运行仍需要实际时间观察；测试不会声称替代这些实机条件。本机开发脚本使用临时签名，Developer ID 签名和公证由版本标签触发的发布工作流完成。
+真实采样、UI 验证与性能边界见 [docs/validation.md](docs/validation.md)，协议研究见 [docs/protocol.md](docs/protocol.md)。长时间休眠与连续多日运行仍需要实际时间观察；测试不会声称替代这些实机条件。本机开发脚本使用临时签名，Developer ID 签名和公证由 GitHub Actions 发布工作流完成。
 
 菜单栏 OpenAI 矢量标志直接使用 [CodexBar 原始文件](https://github.com/steipete/CodexBar/blob/main/Sources/CodexBar/Resources/ProviderIcon-codex.svg)，保留原有留白，作为 macOS 模板图像使用；许可见 [CodexBar-LICENSE.txt](docs/CodexBar-LICENSE.txt)。
