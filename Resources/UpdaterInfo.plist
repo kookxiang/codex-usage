@@ -5,6 +5,6 @@
     <key>SUFeedURL</key>
     <string>$(SPARKLE_FEED_URL)</string>
     <key>SUPublicEDKey</key>
-    <string>$(SPARKLE_PUBLIC_KEY)</string>
+    <string>6e7dMInAWYwwxkWNxQ6Pj4sXF68tcdAl5lTPfYq2DeE=</string>
 </dict>
 </plist>

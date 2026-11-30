@@ -64,14 +64,11 @@ jobs:
           p12-password: ${{ secrets.APPLE_DEVELOPER_CERTIFICATE_PASSWORD }}
 
       - name: Archive and verify universal app
-        env:
-          SPARKLE_PUBLIC_KEY: ${{ vars.SPARKLE_PUBLIC_KEY }}
         run: |
-          : "${SPARKLE_PUBLIC_KEY:?Set the SPARKLE_PUBLIC_KEY repository variable}"
           xcodebuild archive \
             -project CodexUsage.xcodeproj -scheme CodexUsage -configuration Release \
             -destination 'generic/platform=macOS' -archivePath "$RUNNER_TEMP/CodexUsage.xcarchive" \
-            -derivedDataPath "$RUNNER_TEMP/DerivedData" SPARKLE_FEED_URL="$FEED_URL" SPARKLE_PUBLIC_KEY="$SPARKLE_PUBLIC_KEY" \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" SPARKLE_FEED_URL="$FEED_URL" \
             CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="Developer ID Application" DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
             OTHER_CODE_SIGN_FLAGS=--timestamp 'ARCHS=arm64 x86_64' ONLY_ACTIVE_ARCH=NO \
             MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER"
@@ -83,7 +80,8 @@ jobs:
             fi
           done
           test "$(plutil -extract SUFeedURL raw "$APP_PATH/Contents/Info.plist")" = "$FEED_URL"
-          test "$(plutil -extract SUPublicEDKey raw "$APP_PATH/Contents/Info.plist")" = "$SPARKLE_PUBLIC_KEY"
+          expected_key=$(plutil -extract SUPublicEDKey raw Resources/UpdaterInfo.plist)
+          test "$(plutil -extract SUPublicEDKey raw "$APP_PATH/Contents/Info.plist")" = "$expected_key"
           # Re-sign Sparkle's bundled helpers inside out before notarization.
           framework="$APP_PATH/Contents/Frameworks/Sparkle.framework"
           components="$framework/Versions/Current"
