@@ -15,6 +15,21 @@ swift test
 
 需要本机已有登录状态的官方 Codex CLI。依次查找 `CODEX_USAGE_CLI`、`~/.local/bin/codex`、Homebrew 路径和 Codex.app 内的 CLI。`CODEX_HOME` 默认为 `~/.codex`。Finder 启动的 GUI 不继承交互式 shell 环境；使用自定义路径时从配置了这些环境变量的终端启动构建脚本或 Xcode。
 
+## 发布 macOS 版本
+
+在 GitHub 仓库的 **Settings → Secrets and variables → Actions → Repository secrets** 中配置以下四项，名称与 `bambu-companion` 一致。
+
+| Secret | 值 |
+| --- | --- |
+| `APPLE_DEVELOPER_CERTIFICATE_P12_BASE64` | 从钥匙串导出的 Developer ID Application 签名身份（含私钥）的加密 `.p12` 文件，经 Base64 编码后的内容 |
+| `APPLE_DEVELOPER_CERTIFICATE_PASSWORD` | 导出该 `.p12` 时设置的密码 |
+| `APPLE_DEVELOPER_APP_USERNAME` | 用于 Apple 公证的 Apple 账户邮箱 |
+| `APPLE_DEVELOPER_APP_PASSWORD` | 在 Apple 账户中生成的 App 专用密码，用于公证 |
+
+签名身份和公证账户使用项目的 Apple Developer Team `84GS944T65`。上传 Release 使用 GitHub Actions 自动提供的 `GITHUB_TOKEN`。
+
+推送指向待发布提交的版本标签（如 `v1.2.3`）会触发工作流。测试通过后，工作流构建 Intel 和 Apple Silicon 通用 App，完成 Developer ID 签名、公证和票据装订，再将 `CodexUsage-1.2.3-macOS.zip` 上传到同名标签的草稿 Release。在 GitHub Releases 页面检查附件后，点击 **Publish release** 公开发布。
+
 ## 界面交互
 
 - 弹窗外观跟随系统，使用浅色或深色半透明材质；文字、图表和进度条同步适配，系统切换外观时自动更新。
@@ -84,6 +99,6 @@ python3 script/probe_app_server.py
 python3 script/probe_app_server.py --proxy
 ```
 
-真实采样、UI 验证与性能边界见 [docs/validation.md](docs/validation.md)，协议研究见 [docs/protocol.md](docs/protocol.md)。长时间休眠与连续多日运行仍需要实际时间观察；测试不会声称替代这些实机条件。当前构建是本机开发签名，没有进行 Developer ID 公证或发布。
+真实采样、UI 验证与性能边界见 [docs/validation.md](docs/validation.md)，协议研究见 [docs/protocol.md](docs/protocol.md)。长时间休眠与连续多日运行仍需要实际时间观察；测试不会声称替代这些实机条件。本机开发脚本使用临时签名，Developer ID 签名和公证由版本标签触发的发布工作流完成。
 
 菜单栏 OpenAI 矢量标志直接使用 [CodexBar 原始文件](https://github.com/steipete/CodexBar/blob/main/Sources/CodexBar/Resources/ProviderIcon-codex.svg)，保留原有留白，作为 macOS 模板图像使用；许可见 [CodexBar-LICENSE.txt](docs/CodexBar-LICENSE.txt)。

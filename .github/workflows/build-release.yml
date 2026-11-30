@@ -1,0 +1,90 @@
+name: Build macOS release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: macos-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: macos-15
+    env:
+      APPLE_TEAM_ID: 84GS944T65
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Read release version
+        run: |
+          if [[ ! "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Expected a version tag such as v1.2.3" >&2
+            exit 1
+          fi
+          echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+          echo "APP_PATH=$RUNNER_TEMP/CodexUsage.xcarchive/Products/Applications/CodexUsage.app" >> "$GITHUB_ENV"
+
+      - name: Run Swift package tests
+        run: swift test
+
+      - name: Import Developer ID signing certificate
+        uses: apple-actions/import-codesign-certs@5142e029c445c10ffc7149d172e540235a065466 # v7.0.0
+        with:
+          p12-file-base64: ${{ secrets.APPLE_DEVELOPER_CERTIFICATE_P12_BASE64 }}
+          p12-password: ${{ secrets.APPLE_DEVELOPER_CERTIFICATE_PASSWORD }}
+
+      - name: Archive and verify universal app
+        run: |
+          xcodebuild archive \
+            -project CodexUsage.xcodeproj -scheme CodexUsage -configuration Release \
+            -destination 'generic/platform=macOS' -archivePath "$RUNNER_TEMP/CodexUsage.xcarchive" \
+            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="Developer ID Application" DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
+            OTHER_CODE_SIGN_FLAGS=--timestamp 'ARCHS=arm64 x86_64' ONLY_ACTIVE_ARCH=NO \
+            MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER"
+          lipo -verify_arch arm64 x86_64 "$APP_PATH/Contents/MacOS/CodexUsage"
+          codesign --verify --deep --strict --verbose=2 "$APP_PATH"
+          ditto -c -k --keepParent --sequesterRsrc "$APP_PATH" "$RUNNER_TEMP/submission.zip"
+
+      - name: Notarize and staple
+        env:
+          APPLE_ID: ${{ secrets.APPLE_DEVELOPER_APP_USERNAME }}
+          APP_PASSWORD: ${{ secrets.APPLE_DEVELOPER_APP_PASSWORD }}
+        run: |
+          credentials=(--apple-id "$APPLE_ID" --password "$APP_PASSWORD" --team-id "$APPLE_TEAM_ID")
+          result="$RUNNER_TEMP/notarization.json"
+          if ! xcrun notarytool submit "$RUNNER_TEMP/submission.zip" "${credentials[@]}" --wait --output-format json > "$result" ||
+             ! jq -e '.status == "Accepted"' "$result" > /dev/null; then
+            if submission_id=$(jq -er '.id // empty' "$result"); then
+              xcrun notarytool log "$submission_id" "${credentials[@]}"
+            fi
+            exit 1
+          fi
+          xcrun stapler staple "$APP_PATH"
+          xcrun stapler validate "$APP_PATH"
+          spctl --assess --type execute --verbose=2 "$APP_PATH"
+
+      - name: Upload ZIP to draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          zip="$RUNNER_TEMP/CodexUsage-$VERSION-macOS.zip"
+          ditto -c -k --keepParent --sequesterRsrc "$APP_PATH" "$zip"
+          if draft=$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq '.isDraft'); then
+            if [[ "$draft" != true ]]; then
+              echo "Release $GITHUB_REF_NAME is already published" >&2
+              exit 1
+            fi
+            gh release upload "$GITHUB_REF_NAME" "$zip" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" "$zip" --draft --verify-tag --generate-notes --title "$GITHUB_REF_NAME"
+          fi
