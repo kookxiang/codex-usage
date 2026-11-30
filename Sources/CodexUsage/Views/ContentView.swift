@@ -87,30 +87,17 @@ struct ContentView: View {
             Button { showingStatus.toggle() } label: {
                 Text(status(now: now)).lineLimit(1).font(.system(size: 11)).foregroundStyle(.secondary)
             }.buttonStyle(.plain).popover(isPresented: $showingStatus) {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text(model.error ?? "额度同步正常").font(.caption).textSelection(.enabled)
-                    Text("每 5 分钟主动同步；会话事件实时增量更新。\n倒计时仅更新界面，不触发网络请求。").font(.caption).foregroundStyle(.secondary)
-                    Text(model.serverDays.isEmpty ? "Token 图当前使用本机统计，按本地时区归日。" : "Token 图优先使用账户汇总，日期沿用服务端口径；模型明细仅涵盖本机会话，可能小于账户总量。")
-                        .font(.caption).foregroundStyle(.secondary)
-                    if model.scanning { Text("正在补录本地模型明细…").font(.caption).foregroundStyle(.secondary) }
-                    Divider()
-                    Text("API 等价金额仅计算本机可计价用量，按当前 Standard 基础档价格折算，不代表订阅扣费。未推算长上下文、Fast、地区加价或工具费用；缓存写入按基础时长费率。")
-                        .font(.caption).foregroundStyle(.secondary)
-                    if let pricing = model.pricing {
-                        Text("价格来源：models.dev\(model.pricingBundled ? "（内置快照）" : "")\n检查于 \(UsageFormat.localDate(pricing.checkedAt))")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                    if let error = model.pricingError { Text(error).font(.caption).foregroundStyle(.secondary) }
-                    if let error = model.resetForecastError { Text(error).font(.caption).foregroundStyle(.secondary) }
-                    Button(model.pricingRefreshing ? "正在更新价格…" : "更新价格") { model.refreshPricing() }.disabled(model.pricingRefreshing)
-                    Button("重新扫描本地用量") { model.rebuild(); showingStatus = false }
+                UsageStatusPopover(model: model, now: now, onRescan: {
+                    model.rebuild()
+                    showingStatus = false
+                }) {
 #if !SWIFT_PACKAGE
                     if let softwareUpdates {
                         Divider()
                         SoftwareUpdateControls(updater: softwareUpdates.controller.updater)
                     }
 #endif
-                }.padding(14).frame(width: 280)
+                }
             }
             Spacer(minLength: 0)
 #if !SWIFT_PACKAGE
@@ -129,6 +116,82 @@ struct ContentView: View {
         if model.error != nil { return "\(time) · 同步失败 ⓘ" }
         if let updated = model.updated, now.timeIntervalSince(updated) > 600 { return "\(time) · 数据陈旧 ⓘ" }
         return "更新于 \(time) · \(source)"
+    }
+}
+
+private struct UsageStatusPopover<UpdateControls: View>: View {
+    @ObservedObject var model: UsageModel
+    let now: Date
+    let onRescan: () -> Void
+    @ViewBuilder var updateControls: () -> UpdateControls
+    @State private var showsExplanation = false
+
+    var body: some View {
+        ViewThatFits(in: .vertical) {
+            sections.fixedSize(horizontal: false, vertical: true)
+            ScrollView { sections }
+        }
+        .frame(width: 300)
+        .frame(maxHeight: 450)
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .foregroundStyle(.primary)
+    }
+
+    private var sections: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text("用量同步").font(.headline)
+                    Spacer()
+                    Button("重新扫描", action: onRescan)
+                        .accessibilityLabel("重新扫描本地用量")
+                }
+                if let error = model.error {
+                    Text(error).textSelection(.enabled)
+                } else {
+                    Text(syncStatus).foregroundStyle(.secondary)
+                }
+                if model.scanning { Text("正在扫描本地用量…").foregroundStyle(.secondary) }
+                if let error = model.resetForecastError { Text(error).textSelection(.enabled) }
+            }
+            Divider()
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text("模型价格").font(.headline)
+                    Spacer()
+                    Button(model.pricingRefreshing ? "更新中…" : "更新价格") { model.refreshPricing() }
+                        .disabled(model.pricingRefreshing)
+                }
+                if let pricing = model.pricing {
+                    Text("models.dev\(model.pricingBundled ? "（内置快照）" : "") · 上次检查 \(UsageFormat.localDate(pricing.checkedAt))")
+                        .foregroundStyle(.secondary)
+                }
+                if let error = model.pricingError { Text(error).textSelection(.enabled) }
+            }
+            updateControls()
+            Divider()
+            DisclosureGroup("统计与计价说明", isExpanded: $showsExplanation) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("每 5 分钟同步额度，会话事件实时更新。倒计时在本地刷新。")
+                    Text(model.serverDays.isEmpty
+                         ? "Token 用量按本地会话统计，以本地时区划分日期。"
+                         : "Token 总量和日期取自账户汇总。模型明细来自本地会话，合计可能小于账户总量。")
+                    Text("API 等价金额按可计价的本地用量和 Standard 基础价估算。缓存写入按基础时长费率计算，长上下文、Fast、地区加价及工具费用未计入。估算金额不代表订阅扣费。")
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .foregroundStyle(.secondary)
+                .padding(.top, 4)
+            }
+        }
+        .font(.callout)
+        .padding(14)
+    }
+
+    private var syncStatus: String {
+        if model.refreshing { return "正在同步额度…" }
+        guard let updated = model.updated else { return "等待首次同步" }
+        return now.timeIntervalSince(updated) > 600 ? "额度数据待刷新" : "额度同步正常"
     }
 }
 
@@ -153,13 +216,21 @@ private struct SoftwareUpdateControls: View {
     @State private var automaticChecks = false
 
     var body: some View {
-        Button("检查软件更新…") { updater.checkForUpdates() }
-            .disabled(!canCheck)
-            .onReceive(updater.publisher(for: \.canCheckForUpdates)) { canCheck = $0 }
-        Toggle("自动检查软件更新", isOn: Binding(
-            get: { automaticChecks },
-            set: { updater.automaticallyChecksForUpdates = $0 }
-        ))
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text("软件更新").font(.headline)
+                Spacer()
+                Button("检查更新…") { updater.checkForUpdates() }
+                    .accessibilityLabel("检查软件更新")
+                    .disabled(!canCheck)
+            }
+            Toggle("自动检查更新", isOn: Binding(
+                get: { automaticChecks },
+                set: { updater.automaticallyChecksForUpdates = $0 }
+            ))
+            .toggleStyle(.checkbox)
+        }
+        .onReceive(updater.publisher(for: \.canCheckForUpdates)) { canCheck = $0 }
         .onReceive(updater.publisher(for: \.automaticallyChecksForUpdates)) { automaticChecks = $0 }
     }
 }
