@@ -15,8 +15,8 @@ enum UsageFormat {
         return "还剩 \(minutes) 分钟"
     }
     static func localDate(_ date: Date) -> String { date.formatted(.dateTime.month(.twoDigits).day(.twoDigits).hour().minute().locale(Locale(identifier: "zh_CN"))) }
-    static func resetTime(_ date: Date) -> String {
-        date.formatted(.dateTime.weekday(.abbreviated).hour(.twoDigits(amPM: .omitted)).minute().locale(Locale(identifier: "zh_CN"))) + " 重置"
+    static func weekdayTime(_ date: Date) -> String {
+        date.formatted(.dateTime.weekday(.abbreviated).hour(.twoDigits(amPM: .omitted)).minute().locale(Locale(identifier: "zh_CN")))
     }
     static func day(_ date: Date) -> String { date.formatted(.dateTime.month().day().locale(Locale(identifier: "zh_CN"))) }
 }

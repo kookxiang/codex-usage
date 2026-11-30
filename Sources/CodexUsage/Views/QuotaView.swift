@@ -9,7 +9,6 @@ struct QuotaView: View {
     let resets: ResetCredits?
     let now: Date
     @State private var selection = ""
-    @State private var showingResetTime = false
     private var quota: QuotaSnapshot? { quotas.first { $0.id == selection } ?? quotas.first }
     private var red: Color {
         colorScheme == .dark ? Color(red: 1, green: 0.30, blue: 0.36) : Color(red: 0.80, green: 0.12, blue: 0.19)
@@ -43,14 +42,7 @@ struct QuotaView: View {
                 Text(predictionText(for: prediction)).foregroundStyle(predictionColor(for: prediction)).fontWeight(.semibold)
                 Spacer(minLength: 4)
                 if let resetsAt = quota?.resetsAt {
-                    Button { showingResetTime.toggle() } label: {
-                        Text(showingResetTime ? UsageFormat.resetTime(resetsAt) : UsageFormat.countdown(resetsAt, now: now))
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.secondary)
-                    .help(showingResetTime ? "点击显示剩余时间" : "点击显示重置时间")
-                    .accessibilityHint(showingResetTime ? "切换为剩余时间" : "切换为重置时间")
+                    DeadlineButton(date: resetsAt, now: now, event: "重置")
                 } else {
                     Text("等待额度数据").foregroundStyle(.secondary)
                 }
@@ -62,10 +54,9 @@ struct QuotaView: View {
                         Text("重置卡到期时")
                         Text(predictionText(for: estimate)).foregroundStyle(predictionColor(for: estimate)).fontWeight(.semibold)
                         Spacer(minLength: 4)
-                        Text(UsageFormat.localDate(expiry)).foregroundStyle(.secondary)
+                        DeadlineButton(date: expiry, now: now, event: "到期")
                     }
                     .font(.system(size: 12.5)).lineLimit(1).minimumScaleFactor(0.8)
-                    .accessibilityElement(children: .combine)
                 }
                 quotaChart(quota, start: start, end: end, expiry: expiry)
                     .help("重置于 \(UsageFormat.localDate(end))\n周期起点缺少记录时按 100% 绘制参考起点，不计入真实采样或预测。\n灰色短虚线表示按周期匀速用完额度。"
@@ -145,5 +136,24 @@ struct QuotaView: View {
         .chartPlotStyle { plot in plot.background(.primary.opacity(0.025)).overlay(RoundedRectangle(cornerRadius: 6).stroke(.primary.opacity(0.15))).clipped() }
         .frame(height: 112)
         .accessibilityLabel("本周期额度趋势，共 \(points.count) 个真实采样点\(needsStartPoint ? "，周期起点按 100% 补齐" : "")")
+    }
+}
+
+private struct DeadlineButton: View {
+    let date: Date
+    let now: Date
+    let event: String
+    @State private var showsClockTime = false
+
+    var body: some View {
+        let nextFormat = showsClockTime ? "剩余时间" : "\(event)时间"
+        Button { showsClockTime.toggle() } label: {
+            Text(showsClockTime ? "\(UsageFormat.weekdayTime(date)) \(event)" : UsageFormat.countdown(date, now: now))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.secondary)
+        .help("点击显示\(nextFormat)")
+        .accessibilityHint("切换为\(nextFormat)")
     }
 }
