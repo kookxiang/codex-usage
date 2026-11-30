@@ -78,6 +78,37 @@ final class QuotaTests: XCTestCase {
     func testInvalidPercentRejected() {
         var a = QuotaAggregator(); XCTAssertNil(a.merge(snapshot(-1))); XCTAssertNil(a.merge(snapshot(.nan)))
     }
+    func testExpiryPredictionUsesCyclePaceAndSampleThresholds() {
+        var quota = snapshot(60, reset: 14400)
+        let history = [snapshot(65, observed: -300, reset: 14400), quota]
+        let expiry = now.addingTimeInterval(3600)
+        XCTAssertEqual(QuotaPrediction.estimate(quota, samples: history, now: now), .overrun(100))
+        XCTAssertEqual(QuotaPrediction.estimate(quota, samples: history, now: now, until: expiry), .remaining(20))
+        XCTAssertEqual(QuotaPrediction.estimate(quota, samples: history, now: now, until: now.addingTimeInterval(7200)), .overrun(20))
+        XCTAssertNil(QuotaPrediction.estimate(quota, samples: [quota], now: now, until: expiry))
+        quota.restriction = "weekly"
+        XCTAssertNil(QuotaPrediction.estimate(quota, samples: history, now: now, until: expiry))
+    }
+    func testNextExpiryUsesNearestAvailableCardStrictlyInsideRemainingCycle() {
+        let end = now.addingTimeInterval(3600)
+        let first = now.addingTimeInterval(600)
+        let second = now.addingTimeInterval(1200)
+        let cards = [
+            ResetCredit(id: "later", status: "available", expiresAt: second),
+            ResetCredit(id: "expired", status: "available", expiresAt: now),
+            ResetCredit(id: "unknown", status: "available", expiresAt: nil),
+            ResetCredit(id: "used", status: "consumed", expiresAt: now.addingTimeInterval(60)),
+            ResetCredit(id: "nearest", status: "available", expiresAt: first),
+            ResetCredit(id: "at-reset", status: "available", expiresAt: end),
+            ResetCredit(id: "next-cycle", status: "available", expiresAt: end.addingTimeInterval(60))
+        ]
+        let resets = ResetCredits(availableCount: 5, credits: cards)
+        XCTAssertEqual(resets.nextExpiry(after: now, before: end), first)
+        XCTAssertEqual(resets.nextExpiry(after: first, before: end), second)
+        XCTAssertNil(resets.nextExpiry(after: second, before: end))
+        XCTAssertNil(ResetCredits(availableCount: 0, credits: cards).nextExpiry(after: now, before: end))
+        XCTAssertNil(ResetCredits(availableCount: 2, credits: nil).nextExpiry(after: now, before: end))
+    }
     func testResetNullEmptyUnknownAndSevenDayRule() {
         XCTAssertNil(MetadataParser.resets(["rateLimitResetCredits": ["availableCount": 3, "credits": NSNull()]])?.credits)
         XCTAssertEqual(MetadataParser.resets(["rateLimitResetCredits": ["availableCount": 3, "credits": []]])?.credits?.count, 0)

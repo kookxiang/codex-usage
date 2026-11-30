@@ -85,15 +85,17 @@ public struct QuotaAggregator {
 
 public enum QuotaPrediction: Equatable {
     case remaining(Double), overrun(Double)
-    public static func estimate(_ quota: QuotaSnapshot, samples: [QuotaSnapshot], now: Date) -> Self? {
+    public static func estimate(_ quota: QuotaSnapshot, samples: [QuotaSnapshot], now: Date, until deadline: Date? = nil) -> Self? {
         guard let remaining = quota.remainingPercent, let start = quota.cycleStart,
               let duration = quota.windowDuration, let end = quota.resetsAt,
-              now < end, now > start, quota.restriction == nil else { return nil }
+              now > start, quota.restriction == nil else { return nil }
+        let target = deadline ?? end
+        guard now < target, target <= end else { return nil }
         let elapsed = now.timeIntervalSince(start), used = 100 - remaining
         let points = samples.filter { $0.isSameCycle(as: quota) && $0.remainingPercent != nil }
         guard used >= 1, elapsed >= max(300, duration * 0.01), points.count >= 2,
               let first = points.map(\.effectiveDate).min(), let last = points.map(\.effectiveDate).max(), last.timeIntervalSince(first) >= 60 else { return nil }
-        let projected = used / (elapsed / duration)
+        let projected = used * target.timeIntervalSince(start) / elapsed
         return projected > 100 ? .overrun(projected - 100) : .remaining(100 - projected)
     }
 }
@@ -109,6 +111,11 @@ public struct ResetCredits: Codable, Equatable {
     public var availableCount: Int
     public var credits: [ResetCredit]?
     public init(availableCount: Int, credits: [ResetCredit]?) { self.availableCount = availableCount; self.credits = credits }
+    public func nextExpiry(after now: Date, before cycleEnd: Date) -> Date? {
+        guard availableCount > 0 else { return nil }
+        return credits?.lazy.filter { $0.status == "available" }.compactMap(\.expiresAt)
+            .filter { now < $0 && $0 < cycleEnd }.min()
+    }
     public func visible(expanded: Bool, now: Date) -> [ResetCredit] {
         let available = (credits ?? []).filter { $0.status == "available" }
             .sorted { ($0.expiresAt ?? .distantFuture) < ($1.expiresAt ?? .distantFuture) }

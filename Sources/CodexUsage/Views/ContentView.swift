@@ -19,7 +19,7 @@ struct ContentView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
                         Text("Codex 额度").font(.system(size: 18, weight: .bold)).padding(.bottom, 1)
-                        QuotaView(quotas: model.quotas, history: model.history, now: context.date)
+                        QuotaView(quotas: model.quotas, history: model.history, resets: model.resets, now: context.date)
                         TokenChartView(days: model.days, serverDays: model.serverDays, pricing: model.pricing)
                         if model.resets?.availableCount != 0 {
                             resetSection(now: context.date)

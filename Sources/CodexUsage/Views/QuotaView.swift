@@ -6,6 +6,7 @@ struct QuotaView: View {
     @Environment(\.colorScheme) private var colorScheme
     let quotas: [QuotaSnapshot]
     let history: [QuotaSnapshot]
+    let resets: ResetCredits?
     let now: Date
     @State private var selection = ""
     @State private var showingResetTime = false
@@ -17,6 +18,8 @@ struct QuotaView: View {
         colorScheme == .dark ? Color(red: 1, green: 0.43, blue: 0.48) : red
     }
     var body: some View {
+        let prediction = quota.flatMap { QuotaPrediction.estimate($0, samples: history, now: now) }
+        let expiry = quota?.resetsAt.flatMap { resets?.nextExpiry(after: now, before: $0) }
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
                 if quotas.count > 1 {
@@ -32,11 +35,12 @@ struct QuotaView: View {
             GeometryReader { geometry in
                 Capsule().fill(.primary.opacity(0.13))
                     .overlay(alignment: .leading) {
-                        Capsule().fill(barColor).frame(width: geometry.size.width * CGFloat((quota?.remainingPercent ?? 0) / 100))
+                        Capsule().fill(barColor(for: prediction)).frame(width: geometry.size.width * CGFloat((quota?.remainingPercent ?? 0) / 100))
                     }
             }.frame(height: 9)
-            HStack {
-                Text(predictionText).foregroundStyle(predictionColor).fontWeight(.semibold)
+            HStack(spacing: 4) {
+                if expiry != nil { Text("周期结束时") }
+                Text(predictionText(for: prediction)).foregroundStyle(predictionColor(for: prediction)).fontWeight(.semibold)
                 Spacer(minLength: 4)
                 if let resetsAt = quota?.resetsAt {
                     Button { showingResetTime.toggle() } label: {
@@ -52,8 +56,20 @@ struct QuotaView: View {
                 }
             }.font(.system(size: 12.5)).lineLimit(1).minimumScaleFactor(0.8)
             if let quota, let start = quota.cycleStart, let end = quota.resetsAt {
-                quotaChart(quota, start: start, end: end)
-                    .help("重置于 \(UsageFormat.localDate(end))\n周期起点缺少记录时按 100% 绘制参考起点，不计入真实采样或预测。\n灰色虚线为匀速参考；预测为全周期线性趋势估计。")
+                if let expiry {
+                    let estimate = QuotaPrediction.estimate(quota, samples: history, now: now, until: expiry)
+                    HStack(spacing: 4) {
+                        Text("重置卡到期时")
+                        Text(predictionText(for: estimate)).foregroundStyle(predictionColor(for: estimate)).fontWeight(.semibold)
+                        Spacer(minLength: 4)
+                        Text(UsageFormat.localDate(expiry)).foregroundStyle(.secondary)
+                    }
+                    .font(.system(size: 12.5)).lineLimit(1).minimumScaleFactor(0.8)
+                    .accessibilityElement(children: .combine)
+                }
+                quotaChart(quota, start: start, end: end, expiry: expiry)
+                    .help("重置于 \(UsageFormat.localDate(end))\n周期起点缺少记录时按 100% 绘制参考起点，不计入真实采样或预测。\n灰色短虚线表示按周期匀速用完额度。"
+                          + (expiry.map { "\n蓝色长虚线表示在重置卡到期（\(UsageFormat.localDate($0))）时匀速用完额度。" } ?? ""))
             } else {
                 RoundedRectangle(cornerRadius: 7).stroke(.primary.opacity(0.12)).overlay {
                     Text("等待真实额度记录").font(.caption).foregroundStyle(.secondary)
@@ -61,8 +77,7 @@ struct QuotaView: View {
             }
         }
     }
-    private var prediction: QuotaPrediction? { quota.flatMap { QuotaPrediction.estimate($0, samples: history, now: now) } }
-    private var predictionText: String {
+    private func predictionText(for prediction: QuotaPrediction?) -> String {
         if quota?.restriction != nil { return "服务端额度受限" }
         if let end = quota?.resetsAt, end <= now { return "等待新周期同步" }
         switch prediction {
@@ -71,16 +86,22 @@ struct QuotaView: View {
         case nil: return "积累数据后预测"
         }
     }
-    private var predictionColor: Color {
+    private func predictionColor(for prediction: QuotaPrediction?) -> Color {
         if quota?.restriction != nil { return red }
         if case .overrun = prediction { return red }
         return (quota?.remainingPercent ?? 100) < 15 ? .orange : .primary
     }
-    private var barColor: Color {
+    private func barColor(for prediction: QuotaPrediction?) -> Color {
         if case .overrun = prediction { return barRed }
         return (quota?.remainingPercent ?? 100) < 15 ? .orange : barRed
     }
-    private func quotaChart(_ q: QuotaSnapshot, start: Date, end: Date) -> some View {
+    private func referenceLine(from start: Date, to end: Date, label: String, color: Color, dash: [CGFloat]) -> some ChartContent {
+        ForEach([start, end], id: \.self) { date in
+            LineMark(x: .value("时间", date), y: .value("剩余", date == start ? 100 : 0), series: .value("类别", label))
+                .foregroundStyle(color).lineStyle(StrokeStyle(lineWidth: 1, dash: dash))
+        }
+    }
+    private func quotaChart(_ q: QuotaSnapshot, start: Date, end: Date, expiry: Date?) -> some View {
         let points = history.filter { $0.isSameCycle(as: q) && $0.effectiveDate >= start && $0.effectiveDate <= end && $0.remainingPercent != nil }.sorted { $0.effectiveDate < $1.effectiveDate }
         let needsStartPoint = points.first.map { $0.effectiveDate > start } ?? true
         return Chart {
@@ -100,10 +121,10 @@ struct QuotaView: View {
                 LineMark(x: .value("时间", point.effectiveDate), y: .value("剩余", point.remainingPercent!), series: .value("类别", "实际"))
                     .foregroundStyle(red).lineStyle(StrokeStyle(lineWidth: 1.7))
             }
-            LineMark(x: .value("时间", start), y: .value("剩余", 100), series: .value("类别", "参考"))
-                .foregroundStyle(.secondary.opacity(0.7)).lineStyle(StrokeStyle(lineWidth: 1, dash: [2, 4]))
-            LineMark(x: .value("时间", end), y: .value("剩余", 0), series: .value("类别", "参考"))
-                .foregroundStyle(.secondary.opacity(0.7)).lineStyle(StrokeStyle(lineWidth: 1, dash: [2, 4]))
+            referenceLine(from: start, to: end, label: "周期结束", color: .secondary.opacity(0.7), dash: [2, 4])
+            if let expiry {
+                referenceLine(from: start, to: expiry, label: "重置卡到期", color: .blue, dash: [6, 3])
+            }
             if let latest = points.last {
                 PointMark(x: .value("时间", latest.effectiveDate), y: .value("剩余", latest.remainingPercent!)).foregroundStyle(red).symbolSize(35)
             }
