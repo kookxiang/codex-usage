@@ -17,23 +17,17 @@ public struct ResetSignal: Codable, Identifiable, Equatable {
     public var announced: Bool
     public var postedAt: Date
     public var expiresAt: Date
+    public var targetAt: Date?
+    public var score: Int?
     public var quote: String
     public var url: URL?
     public var status: String { announced ? "已宣布 · 等待落地" : "有相关暗示 · 尚未确认" }
-}
-
-public struct ResetChance: Codable, Equatable {
-    public var h24: Int
-    public var h48: Int
-    public var tier: Int { h24 >= 60 ? 2 : h24 >= 30 ? 1 : 0 }
 }
 
 public struct ResetForecast: Codable {
     public static let sourceURL = URL(string: "https://codex-reset.com/api/forecast")!
     public var updatedAt: Date
     public var checkedAt: Date
-    public var directChance: ResetChance?
-    public var combinedChance: ResetChance?
     public var signals: [ResetSignal]
     public func isFresh(at now: Date) -> Bool { now.timeIntervalSince(updatedAt) <= 1800 && updatedAt <= now.addingTimeInterval(300) }
     public func activeSignals(at now: Date) -> [ResetSignal] {
@@ -41,10 +35,14 @@ public struct ResetForecast: Codable {
         return signals.filter { $0.expiresAt > now && $0.postedAt <= now.addingTimeInterval(300) }
     }
     public func linkedSignals(at now: Date) -> [ResetSignal] { activeSignals(at: now).filter { $0.url != nil } }
+    public func nextDirectReset(after now: Date, before cycleEnd: Date) -> Date? {
+        linkedSignals(at: now).filter { $0.kind == .direct }.compactMap(\.targetAt)
+            .filter { now < $0 && $0 < cycleEnd }.min()
+    }
     public static func parse(_ data: Data, at now: Date = Date()) throws -> ResetForecast {
         guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let updated = date(root["updated_at"]), updated <= now.addingTimeInterval(300),
-              root["probabilities"] is [String: Any] else { throw URLError(.cannotParseResponse) }
+              root["reset_outlook"] is [String: Any] || root["probabilities"] is [String: Any] else { throw URLError(.cannotParseResponse) }
         let outlook = root["reset_outlook"] as? [String: Any] ?? [:]
         var signals: [String: ResetSignal] = [:]
         // An explicit null in the combined outlook withdraws the legacy signal.
@@ -68,23 +66,13 @@ public struct ResetForecast: Codable {
             if let previous = signals[signal.id], previous.announced && !signal.announced { continue }
             signals[signal.id] = signal
         }
-        let direct = root["probabilities"] as? [String: Any] ?? [:]
-        let combined = outlook["probabilities"] as? [String: Any] ?? [:]
-        // Legacy rounded_* includes a banked tease floor. Only raw model values
-        // are attributable to direct global resets. Combined odds stay separate.
         return ResetForecast(updatedAt: updated, checkedAt: now,
-            directChance: chance(direct, keys: ("raw_24h", "raw_48h"), scale: 100),
-            combinedChance: outlook["scope"] as? String == "global_or_new_banked" ? chance(combined, keys: ("rounded_24h", "rounded_48h"), scale: 1) : nil,
             signals: signals.values.sorted { $0.postedAt > $1.postedAt })
     }
-    private static func chance(_ row: [String: Any], keys: (String, String), scale: Double) -> ResetChance? {
-        func number(_ key: String) -> Double? {
-            guard let value = row[key] as? NSNumber, CFGetTypeID(value) != CFBooleanGetTypeID() else { return nil }
-            let n = value.doubleValue * scale
-            return n.isFinite && (0...100).contains(n) ? n : nil
-        }
-        guard let a = number(keys.0), let b = number(keys.1), a <= b else { return nil }
-        return ResetChance(h24: Int(a.rounded()), h48: Int(b.rounded()))
+    private static func score(_ row: [String: Any]) -> Int? {
+        guard let score = row["score"] as? [String: Any], let value = score["value"] as? NSNumber,
+              CFGetTypeID(value) != CFBooleanGetTypeID(), (0...100).contains(value.doubleValue) else { return nil }
+        return Int(value.doubleValue.rounded())
     }
     private static func signal(_ row: [String: Any], announced: Bool, now: Date) -> ResetSignal? {
         let post = row["post"] as? [String: Any] ?? row
@@ -101,7 +89,8 @@ public struct ResetForecast: Codable {
         let url = (post["url"] as? String).flatMap(URL.init(string:)).flatMap { url -> URL? in
             guard url.scheme == "https", ["x.com", "twitter.com", "codex-reset.com"].contains(url.host?.lowercased() ?? "") else { return nil }; return url
         }
-        return ResetSignal(id: id, kind: kind, announced: announced, postedAt: posted, expiresAt: expires, quote: quote, url: url)
+        return ResetSignal(id: id, kind: kind, announced: announced, postedAt: posted, expiresAt: expires,
+            targetAt: date(window["target_at"]), score: score(row), quote: quote, url: url)
     }
     private static func date(_ value: Any?) -> Date? {
         guard let text = value as? String else { return nil }
@@ -113,7 +102,7 @@ public struct ResetForecast: Codable {
 
 public final class ResetForecastService {
     private struct Cache: Codable { var parsingVersion: Int; var forecast: ResetForecast }
-    private static let parsingVersion = 2
+    private static let parsingVersion = 3
     public private(set) var forecast: ResetForecast?
     public private(set) var error: String?
     public private(set) var refreshing = false

@@ -7,6 +7,7 @@ struct QuotaView: View {
     let quotas: [QuotaSnapshot]
     let history: [QuotaSnapshot]
     let resets: ResetCredits?
+    let forecast: ResetForecast?
     let now: Date
     @State private var selection = ""
     private var quota: QuotaSnapshot? { quotas.first { $0.id == selection } ?? quotas.first }
@@ -19,6 +20,7 @@ struct QuotaView: View {
     var body: some View {
         let prediction = quota.flatMap { QuotaPrediction.estimate($0, samples: history, now: now) }
         let expiry = quota?.resetsAt.flatMap { resets?.nextExpiry(after: now, before: $0) }
+        let target = quota?.resetsAt.flatMap { forecast?.nextDirectReset(after: now, before: $0) }
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
                 if quotas.count > 1 {
@@ -38,7 +40,7 @@ struct QuotaView: View {
                     }
             }.frame(height: 9)
             HStack(spacing: 4) {
-                if expiry != nil { Text("周期结束时") }
+                if expiry != nil || target != nil { Text("周期结束时") }
                 Text(predictionText(for: prediction)).foregroundStyle(predictionColor(for: prediction)).fontWeight(.semibold)
                 Spacer(minLength: 4)
                 if let resetsAt = quota?.resetsAt {
@@ -49,24 +51,30 @@ struct QuotaView: View {
             }.font(.system(size: 12.5)).lineLimit(1).minimumScaleFactor(0.8)
             if let quota, let start = quota.cycleStart, let end = quota.resetsAt {
                 if let expiry {
-                    let estimate = QuotaPrediction.estimate(quota, samples: history, now: now, until: expiry)
-                    HStack(spacing: 4) {
-                        Text("重置卡到期时")
-                        Text(predictionText(for: estimate)).foregroundStyle(predictionColor(for: estimate)).fontWeight(.semibold)
-                        Spacer(minLength: 4)
-                        DeadlineButton(date: expiry, now: now, event: "到期")
-                    }
-                    .font(.system(size: 12.5)).lineLimit(1).minimumScaleFactor(0.8)
+                    estimateRow("重置卡到期时", quota: quota, date: expiry, event: "到期")
                 }
-                quotaChart(quota, start: start, end: end, expiry: expiry)
+                if let target {
+                    estimateRow("预估重置时", quota: quota, date: target, event: "预计重置")
+                }
+                quotaChart(quota, start: start, end: end, expiry: expiry, target: target)
                     .help("重置于 \(UsageFormat.localDate(end))\n周期起点缺少记录时按 100% 绘制参考起点，不计入真实采样或预测。\n灰色短虚线表示按周期匀速用完额度。"
-                          + (expiry.map { "\n蓝色长虚线表示在重置卡到期（\(UsageFormat.localDate($0))）时匀速用完额度。" } ?? ""))
+                          + (expiry.map { "\n蓝色长虚线表示在重置卡到期（\(UsageFormat.localDate($0))）时匀速用完额度。" } ?? "")
+                          + (target.map { "\n紫色点划线表示在预计重置（\(UsageFormat.localDate($0))）时匀速用完额度。" } ?? ""))
             } else {
                 RoundedRectangle(cornerRadius: 7).stroke(.primary.opacity(0.12)).overlay {
                     Text("等待真实额度记录").font(.caption).foregroundStyle(.secondary)
                 }.frame(height: 112)
             }
         }
+    }
+    private func estimateRow(_ title: String, quota: QuotaSnapshot, date: Date, event: String) -> some View {
+        let estimate = QuotaPrediction.estimate(quota, samples: history, now: now, until: date)
+        return HStack(spacing: 4) {
+            Text(title)
+            Text(predictionText(for: estimate)).foregroundStyle(predictionColor(for: estimate)).fontWeight(.semibold)
+            Spacer(minLength: 4)
+            DeadlineButton(date: date, now: now, event: event)
+        }.font(.system(size: 12.5)).lineLimit(1).minimumScaleFactor(0.8)
     }
     private func predictionText(for prediction: QuotaPrediction?) -> String {
         if quota?.restriction != nil { return "服务端额度受限" }
@@ -92,7 +100,7 @@ struct QuotaView: View {
                 .foregroundStyle(color).lineStyle(StrokeStyle(lineWidth: 1, dash: dash))
         }
     }
-    private func quotaChart(_ q: QuotaSnapshot, start: Date, end: Date, expiry: Date?) -> some View {
+    private func quotaChart(_ q: QuotaSnapshot, start: Date, end: Date, expiry: Date?, target: Date?) -> some View {
         let points = history.filter { $0.isSameCycle(as: q) && $0.effectiveDate >= start && $0.effectiveDate <= end && $0.remainingPercent != nil }.sorted { $0.effectiveDate < $1.effectiveDate }
         let needsStartPoint = points.first.map { $0.effectiveDate > start } ?? true
         return Chart {
@@ -115,6 +123,9 @@ struct QuotaView: View {
             referenceLine(from: start, to: end, label: "周期结束", color: .secondary.opacity(0.7), dash: [2, 4])
             if let expiry {
                 referenceLine(from: start, to: expiry, label: "重置卡到期", color: .blue, dash: [6, 3])
+            }
+            if let target {
+                referenceLine(from: start, to: target, label: "预计重置", color: .purple, dash: [4, 2, 1, 2])
             }
             if let latest = points.last {
                 PointMark(x: .value("时间", latest.effectiveDate), y: .value("剩余", latest.remainingPercent!)).foregroundStyle(red).symbolSize(35)

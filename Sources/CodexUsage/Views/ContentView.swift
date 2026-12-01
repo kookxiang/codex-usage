@@ -25,13 +25,13 @@ struct ContentView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
                         Text("Codex 额度").font(.system(size: 18, weight: .bold)).padding(.bottom, 1)
-                        QuotaView(quotas: model.quotas, history: model.history, resets: model.resets, now: context.date)
+                        QuotaView(quotas: model.quotas, history: model.history, resets: model.resets, forecast: model.resetForecast, now: context.date)
                         TokenChartView(days: model.days, serverDays: model.serverDays, pricing: model.pricing)
                         if model.resets?.availableCount != 0 {
                             resetSection(now: context.date)
                         }
-                        if let forecast = model.resetForecast, !forecast.linkedSignals(at: context.date).isEmpty {
-                            ResetForecastView(forecast: forecast, signals: forecast.linkedSignals(at: context.date))
+                        if let signals = model.resetForecast?.linkedSignals(at: context.date), !signals.isEmpty {
+                            ResetForecastView(signals: signals)
                         }
                     }.padding(18)
                         .background(GeometryReader { g in Color.clear.preference(key: ContentHeight.self, value: g.size.height) })
@@ -237,14 +237,12 @@ private struct SoftwareUpdateControls: View {
 #endif
 
 private struct ResetForecastView: View {
-    let forecast: ResetForecast
     let signals: [ResetSignal]
     var body: some View {
         VStack(spacing: 7) {
             ForEach(signals) { signal in
                 if let url = signal.url {
-                    ResetMessageRow(signal: signal, url: url,
-                        chance: signal.kind == .direct ? forecast.directChance : forecast.combinedChance)
+                    ResetMessageRow(signal: signal, url: url)
                 }
             }
         }
@@ -254,12 +252,7 @@ private struct ResetForecastView: View {
 private struct ResetMessageRow: View {
     let signal: ResetSignal
     let url: URL
-    let chance: ResetChance?
     @State private var hovering = false
-    private var explanation: String {
-        let basis = signal.kind == .direct ? "直接重置的历史模型估计，置信度低。" : "综合机会包含直接重置或发卡，不能视为单独发卡概率。"
-        return signal.quote + "\n" + basis + "\n点击打开原始消息。"
-    }
     var body: some View {
         Link(destination: url) {
             HStack(spacing: 9) {
@@ -270,14 +263,11 @@ private struct ResetMessageRow: View {
                     Text(signal.status).font(.system(size: 10)).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 2)
-                VStack(alignment: .leading, spacing: 4) {
-                    if let chance {
-                        probabilityLine(hours: 24, percent: chance.h24)
-                        probabilityLine(hours: 48, percent: chance.h48)
-                    } else {
-                        Text("概率未提供").font(.system(size: 10)).foregroundStyle(.secondary)
-                    }
-                }.fixedSize()
+                VStack(alignment: .trailing, spacing: 4) {
+                    Text(signal.targetAt.map { "预计 " + UsageFormat.localDate($0) } ?? "时间待定")
+                    Text(signal.score.map { "概率 \($0)%" } ?? "概率未提供")
+                        .foregroundStyle(.secondary)
+                }.font(.system(size: 11)).fixedSize()
                 Image(systemName: "arrow.up.right").font(.system(size: 9, weight: .medium))
                     .foregroundStyle(.tertiary).accessibilityHidden(true)
             }.padding(.horizontal, 10).padding(.vertical, 10)
@@ -285,22 +275,9 @@ private struct ResetMessageRow: View {
         }
         .buttonStyle(ResetMessageStyle(hovering: hovering))
         .onHover { hovering = $0 }
-        .help(explanation)
+        .help(signal.quote + "\n概率取自该条公告的信号评分。")
         .accessibilityElement(children: .combine)
-        .accessibilityHint("打开原始消息。" + (signal.kind == .direct ? "概率为历史模型估计。" : "综合机会包含直接重置或发卡。"))
-    }
-    private func probabilityLine(hours: Int, percent: Int) -> some View {
-        let color: Color = percent >= 60 ? .green : percent >= 30 ? .yellow : .red
-        let level = percent >= 60 ? "较高" : percent >= 30 ? "中等" : "较低"
-        return HStack(spacing: 5) {
-            Circle().fill(color).frame(width: 7, height: 7)
-                .overlay(Circle().strokeBorder(.primary.opacity(0.18), lineWidth: 0.5))
-            Text("\(hours)h").foregroundStyle(.secondary).frame(width: 24, alignment: .leading)
-            Text("\(percent)%").foregroundStyle(.primary).frame(width: 30, alignment: .trailing)
-        }
-        .font(.system(size: 10.5, weight: .medium)).monospacedDigit()
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(hours) 小时概率 \(percent)%，\(level)")
+        .accessibilityHint("打开原始消息")
     }
 }
 

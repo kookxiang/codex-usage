@@ -23,8 +23,8 @@
 
 2026-11-12 核对 `https://codex-reset.com/api/forecast`，本机 URLSession 请求 HTTP 200。该公共接口与官方账户采集独立，不需要账户凭据。
 
-- 顶层 `probabilities.raw_24h/raw_48h` 为直接全局重置的历史模型估计（0–1）；顶层 `rounded_*` 可能包含发卡暗示带来的展示下限，不能用于直接重置。
-- `reset_outlook.scope == global_or_new_banked` 是直接重置或新增重置卡的综合展望，`rounded_*`（0–100）在发卡或未分类消息卡右侧按 24h、48h 分两行显示，悬停和无障碍提示说明统计范围。没有单独的发卡概率，不反推或拆分综合数值。
+- 消息卡从每条信号读取 `score.value`（0–100）和 `window.target_at`（公告目标时间），按本地时区显示。字段缺失时分别显示「概率未提供」和「时间待定」。
+- 当前额度周期内最近一次有目标时间的直接重置可用于估算届时剩余额度。卡到期预测独立计算，两项各有一条图表参考线。
 - `reset_outlook.tease_signal.reset_type == banked` 为发卡暗示。嵌套 `tease_signal` / `display_signal` 字段存在时具有权威性，包含明确的 `null`（消息已撤下）；只有字段缺失时才回退到顶层兼容字段。只根据显式 `reset_type/reset_kind` 分类，不依据全局 scope 或推文关键词猜测。
 - 已宣布消息仍不等于账户到账。`last_reset_at` 仅撤下已落地的直接重置暗示；`last_opportunity.types` 包含 banked 时才用其时间撤下发卡暗示。第三方数据不会改写额度历史或增加本账户重置卡数。
 - 消息使用 `expires_at` 或宣布窗口的 `end_at`，缺失时最多保留发帖后 60 小时。接口数据超过 30 分钟时不继续展示概率和信号。字段变化、离线和 403 不影响官方用量采集。

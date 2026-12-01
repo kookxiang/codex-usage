@@ -21,8 +21,7 @@ final class ResetForecastTests: XCTestCase {
     }
     func testBankedHintNeverBecomesDirectResetOrStandaloneBankedProbability() throws {
         let forecast = try parse(root())
-        XCTAssertEqual(forecast.directChance, ResetChance(h24: 18, h48: 33))
-        XCTAssertEqual(forecast.combinedChance, ResetChance(h24: 52, h48: 77))
+        XCTAssertNil(forecast.signals.first?.score)
         XCTAssertEqual(forecast.signals.count, 1)
         XCTAssertEqual(forecast.signals.first?.kind, .banked)
         XCTAssertFalse(try XCTUnwrap(forecast.signals.first).announced)
@@ -91,13 +90,19 @@ final class ResetForecastTests: XCTestCase {
         let service = ResetForecastService(directory: directory, queue: DispatchQueue(label: "legacy-reset-cache"))
         XCTAssertNil(service.forecast) // fetch again instead of showing old, already-parsed signals
     }
-    func testInvalidProbabilitiesAreNotRenderedAndUnsafeLinksAreRemoved() throws {
-        for value: Any in [true, -1.0, 1.1, "0.18"] {
-            var json = root(); json["probabilities"] = ["raw_24h": value, "raw_48h": 0.33]
-            XCTAssertNil(try parse(json).directChance)
+    func testInvalidScoresAreOmitted() throws {
+        for value: Any in [true, -1, 101, "93"] {
+            var row = signal("global")
+            row["score"] = ["value": value]
+            var json = root()
+            json["reset_outlook"] = ["display_signal": row]
+            let message = try XCTUnwrap(parse(json).signals.first)
+            XCTAssertNil(message.score)
+            XCTAssertNil(message.targetAt)
         }
-        var json = root(); json["probabilities"] = ["raw_24h": 0.7, "raw_48h": 0.3]
-        XCTAssertNil(try parse(json).directChance)
+    }
+    func testUnsafeLinksAndInvalidResponses() throws {
+        var json = root()
         var row = signal("hard")
         var post = row["post"] as! [String: Any]; post["url"] = "javascript:alert(1)"; row["post"] = post
         json["reset_outlook"] = nil; json["tease_signal"] = row
@@ -106,10 +111,33 @@ final class ResetForecastTests: XCTestCase {
         json["updated_at"] = stamp(now.addingTimeInterval(301))
         XCTAssertThrowsError(try parse(json))
     }
-    func testProbabilityTiers() {
-        XCTAssertEqual(ResetChance(h24: 18, h48: 33).tier, 0)
-        XCTAssertEqual(ResetChance(h24: 30, h48: 60).tier, 1)
-        XCTAssertEqual(ResetChance(h24: 60, h48: 77).tier, 2)
+    func testAnnouncedTimeAndScoreBelongToTheirSignal() throws {
+        let target = now.addingTimeInterval(2400)
+        let end = target.addingTimeInterval(3600)
+        var row: [String: Any] = ["tweet_id": "direct", "at": stamp(now),
+            "summary": "Global reset around 4pm PST", "url": "https://x.com/thsottiaux/status/123",
+            "window": ["target_at": stamp(target), "end_at": stamp(end)],
+            "score": ["value": 93], "reset_type": "global"]
+        var banked = signal("banked")
+        banked["score"] = ["value": 65]
+        banked["window"] = ["target_at": stamp(now.addingTimeInterval(60))]
+        var json = root()
+        json["reset_outlook"] = ["tease_signal": banked, "display_signal": row]
+        let forecast = try parse(json)
+        let direct = try XCTUnwrap(forecast.signals.first { $0.kind == .direct })
+        XCTAssertEqual(direct.targetAt, target)
+        XCTAssertEqual(direct.expiresAt, end)
+        XCTAssertEqual(direct.score, 93)
+        XCTAssertEqual(forecast.signals.first { $0.kind == .banked }?.score, 65)
+        XCTAssertEqual(forecast.nextDirectReset(after: now, before: end), target)
+        XCTAssertNil(forecast.nextDirectReset(after: now, before: target))
+        XCTAssertNil(forecast.nextDirectReset(after: now.addingTimeInterval(1801), before: end))
+        row["window"] = ["target_at": stamp(now), "end_at": stamp(end)]
+        json["reset_outlook"] = ["display_signal": row]
+        XCTAssertNil(try parse(json).nextDirectReset(after: now, before: end))
+        row["window"] = ["end_at": stamp(end)]
+        json["reset_outlook"] = ["display_signal": row]
+        XCTAssertNil(try parse(json).nextDirectReset(after: now, before: end))
     }
     func testMessageModuleRequiresFreshSignalWithOriginalLink() throws {
         let forecast = try parse(root())
@@ -117,7 +145,6 @@ final class ResetForecastTests: XCTestCase {
         XCTAssertTrue(forecast.linkedSignals(at: now.addingTimeInterval(1801)).isEmpty)
         var json = root(); json["tease_signal"] = nil; json["reset_outlook"] = nil
         let noMessages = try parse(json)
-        XCTAssertNotNil(noMessages.directChance)
         XCTAssertTrue(noMessages.linkedSignals(at: now).isEmpty)
         var row = signal("banked")
         var post = row["post"] as! [String: Any]; post["url"] = nil; row["post"] = post
