@@ -30,7 +30,7 @@ struct ContentView: View {
                         if model.resets?.availableCount != 0 {
                             resetSection(now: context.date)
                         }
-                        if let signals = model.resetForecast?.linkedSignals(at: context.date), !signals.isEmpty {
+                        if let signals = model.resetForecast?.cardSignals(at: context.date), !signals.isEmpty {
                             ResetForecastView(signals: signals)
                         }
                     }.padding(18)
@@ -265,7 +265,7 @@ private struct ResetMessageRow: View {
                 Spacer(minLength: 2)
                 VStack(alignment: .trailing, spacing: 4) {
                     Text(signal.targetAt.map { "预计 " + UsageFormat.localDate($0) } ?? "时间待定")
-                    Text(signal.score.map { "概率 \($0)%" } ?? "概率未提供")
+                    Text(signal.score.map { "概率 \($0.formatted())%" } ?? "概率未提供")
                         .foregroundStyle(.secondary)
                 }.font(.system(size: 11)).fixedSize()
                 Image(systemName: "arrow.up.right").font(.system(size: 9, weight: .medium))

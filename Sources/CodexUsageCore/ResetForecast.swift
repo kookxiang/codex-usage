@@ -18,7 +18,7 @@ public struct ResetSignal: Codable, Identifiable, Equatable {
     public var postedAt: Date
     public var expiresAt: Date
     public var targetAt: Date?
-    public var score: Int?
+    public var score: Double?
     public var quote: String
     public var url: URL?
     public var status: String { announced ? "已宣布 · 等待落地" : "有相关暗示 · 尚未确认" }
@@ -30,7 +30,7 @@ public struct ResetForecast: Codable {
     public var checkedAt: Date
     public var signals: [ResetSignal]
     private var officialSignal: ResetSignal?
-    public func activeOfficialSignal(at now: Date) -> ResetSignal? {
+    private func activeOfficialSignal(at now: Date) -> ResetSignal? {
         guard isFresh(at: now), let officialSignal, officialSignal.expiresAt > now,
               officialSignal.postedAt <= now.addingTimeInterval(300) else { return nil }
         return officialSignal
@@ -40,9 +40,18 @@ public struct ResetForecast: Codable {
         guard isFresh(at: now) else { return [] }
         return signals.filter { $0.expiresAt > now && $0.postedAt <= now.addingTimeInterval(300) }
     }
-    public func linkedSignals(at now: Date) -> [ResetSignal] { activeSignals(at: now).filter { $0.url != nil } }
+    public func cardSignals(at now: Date) -> [ResetSignal] {
+        activeSignals(at: now).filter { $0.kind != .banked && $0.url != nil && ($0.score ?? 0) > 60 }
+    }
+    public func notificationSignals(at now: Date) -> [ResetSignal] {
+        var candidates = activeSignals(at: now)
+        if let official = activeOfficialSignal(at: now), !candidates.contains(where: { $0.id == official.id }) {
+            candidates.append(official)
+        }
+        return candidates.filter { ($0.score ?? 0) > 80 }
+    }
     public func nextDirectReset(after now: Date, before cycleEnd: Date) -> Date? {
-        linkedSignals(at: now).filter { $0.kind == .direct }.compactMap(\.targetAt)
+        cardSignals(at: now).filter { $0.kind == .direct }.compactMap(\.targetAt)
             .filter { now < $0 && $0 < cycleEnd }.min()
     }
     public static func parse(_ data: Data, at now: Date = Date()) throws -> ResetForecast {
@@ -71,20 +80,24 @@ public struct ResetForecast: Codable {
         ]
         for (value, announced) in candidates {
             guard let row = value as? [String: Any],
-                  let signal = signal(row, announced: announced, now: now) else { continue }
-            if announced, signal.id == official?.id { official = signal }
-            if hasLanded(signal) { signals.removeValue(forKey: signal.id); continue }
-            if let previous = signals[signal.id], previous.announced && !signal.announced { continue }
+                  var signal = signal(row, announced: announced, now: now) else { continue }
+            // The announcement can repeat a typed hint without repeating its metadata.
+            if let prior = signals[signal.id] ?? (official?.id == signal.id ? official : nil) {
+                if signal.kind == .unknown { signal.kind = prior.kind }
+                signal.score = signal.score ?? prior.score
+                signal.targetAt = signal.targetAt ?? prior.targetAt
+            }
             signals[signal.id] = signal
         }
+        if let id = official?.id, let resolved = signals[id] { official = resolved }
         return ResetForecast(updatedAt: updated, checkedAt: now,
-            signals: signals.values.sorted { $0.postedAt > $1.postedAt },
+            signals: signals.values.filter { !hasLanded($0) }.sorted { $0.postedAt > $1.postedAt },
             officialSignal: official.flatMap { hasLanded($0) ? nil : $0 })
     }
-    private static func score(_ row: [String: Any]) -> Int? {
+    private static func score(_ row: [String: Any]) -> Double? {
         guard let score = row["score"] as? [String: Any], let value = score["value"] as? NSNumber,
               CFGetTypeID(value) != CFBooleanGetTypeID(), (0...100).contains(value.doubleValue) else { return nil }
-        return Int(value.doubleValue.rounded())
+        return value.doubleValue
     }
     private static func signal(_ row: [String: Any], announced: Bool, now: Date) -> ResetSignal? {
         let post = row["post"] as? [String: Any] ?? row
@@ -114,7 +127,7 @@ public struct ResetForecast: Codable {
 
 public final class ResetForecastService {
     private struct Cache: Codable { var parsingVersion: Int; var forecast: ResetForecast }
-    private static let parsingVersion = 4
+    private static let parsingVersion = 5
     public private(set) var forecast: ResetForecast?
     public private(set) var error: String?
     public private(set) var refreshing = false

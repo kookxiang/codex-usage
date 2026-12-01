@@ -32,7 +32,7 @@ import Sparkle
         if Bundle.main.bundleURL.pathExtension == "app" {
             let center = UNUserNotificationCenter.current()
             center.delegate = self
-            let notifier = OfficialResetNotifier()
+            let notifier = ResetSignalNotifier()
             forecastSubscription = model.$resetForecast
                 .removeDuplicates { $0?.checkedAt == $1?.checkedAt }
                 .sink { forecast in
@@ -95,7 +95,7 @@ import Sparkle
 }
 
 @MainActor
-final class OfficialResetNotifier {
+final class ResetSignalNotifier {
     private let defaults: UserDefaults
     private let authorize: () async throws -> Bool
     private let deliver: (ResetSignal) async throws -> Void
@@ -111,7 +111,7 @@ final class OfficialResetNotifier {
              let content = UNMutableNotificationContent()
              content.title = "Codex · " + signal.kind.title
              content.body = [signal.targetAt.map { "预计 " + UsageFormat.localDate($0) },
-                             signal.score.map { "概率 \($0)%" }, signal.quote]
+                             signal.score.map { "概率 \($0.formatted())%" }, signal.quote]
                  .compactMap { $0 }.joined(separator: "  ")
              try await UNUserNotificationCenter.current().add(
                  UNNotificationRequest(identifier: "official-reset-" + signal.id, content: content, trigger: nil))
@@ -123,13 +123,27 @@ final class OfficialResetNotifier {
 
     func update(_ forecast: ResetForecast?) async {
         latest = forecast
-        guard let signal = forecast?.activeOfficialSignal(at: Date()),
-              defaults.dictionary(forKey: historyKey)?[signal.id] == nil,
-              inFlight.insert(signal.id).inserted else { return }
-        defer { inFlight.remove(signal.id) }
+        let history = defaults.dictionary(forKey: historyKey) ?? [:]
+        let pending = (forecast?.notificationSignals(at: Date()) ?? []).map(\.id)
+            .filter { history[$0] == nil && !inFlight.contains($0) }
+        guard !pending.isEmpty else { return }
+        inFlight.formUnion(pending)
+        defer { inFlight.subtract(pending) }
         do {
-            guard try await authorize(), let current = latest?.activeOfficialSignal(at: Date()),
-                  current.id == signal.id else { return }
+            guard try await authorize() else { return }
+            for id in pending {
+                if let current = latest?.notificationSignals(at: Date()).first(where: { $0.id == id }) {
+                    await notify(current)
+                }
+            }
+        } catch {
+            Logger(subsystem: "com.kookxiang.CodexUsage", category: "notifications")
+                .error("Reset notification permission failed: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    private func notify(_ current: ResetSignal) async {
+        do {
             try await deliver(current)
             // The parser accepts posts up to seven days old. Keep their IDs for that whole period.
             let cutoff = Date().addingTimeInterval(-7 * 86400).timeIntervalSince1970

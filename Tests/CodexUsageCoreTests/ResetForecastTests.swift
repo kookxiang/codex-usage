@@ -68,7 +68,7 @@ final class ResetForecastTests: XCTestCase {
             "scope": "global_or_new_banked", "tease_signal": NSNull(), "display_signal": NSNull(),
             "last_opportunity": ["at": stamp(now), "types": ["banked"]]
         ]
-        XCTAssertTrue(try parse(json).linkedSignals(at: now).isEmpty)
+        XCTAssertTrue(try parse(json).cardSignals(at: now).isEmpty)
     }
     func testExplicitNullWithdrawsSignalsEvenWithoutLandingMetadata() throws {
         var json = root(); json["official_signal"] = signal("hard", id: "announced")
@@ -141,29 +141,62 @@ final class ResetForecastTests: XCTestCase {
         XCTAssertNil(try parse(json).nextDirectReset(after: now, before: end))
     }
     func testMessageModuleRequiresFreshSignalWithOriginalLink() throws {
-        let forecast = try parse(root())
-        XCTAssertEqual(forecast.linkedSignals(at: now).map(\.kind), [.banked])
-        XCTAssertTrue(forecast.linkedSignals(at: now.addingTimeInterval(1801)).isEmpty)
-        var json = root(); json["tease_signal"] = nil; json["reset_outlook"] = nil
-        let noMessages = try parse(json)
-        XCTAssertTrue(noMessages.linkedSignals(at: now).isEmpty)
-        var row = signal("banked")
+        var row = signal("direct")
+        row["score"] = ["value": 81]
+        var json = root()
+        json["reset_outlook"] = ["display_signal": row]
+        let forecast = try parse(json)
+        XCTAssertEqual(forecast.cardSignals(at: now).map(\.kind), [.direct])
+        XCTAssertTrue(forecast.cardSignals(at: now.addingTimeInterval(1801)).isEmpty)
+        json["tease_signal"] = nil; json["reset_outlook"] = nil
+        XCTAssertTrue(try parse(json).cardSignals(at: now).isEmpty)
         var post = row["post"] as! [String: Any]; post["url"] = nil; row["post"] = post
         json["tease_signal"] = row
         XCTAssertEqual(try parse(json).signals.count, 1)
-        XCTAssertTrue(try parse(json).linkedSignals(at: now).isEmpty)
+        XCTAssertTrue(try parse(json).cardSignals(at: now).isEmpty)
     }
-    func testOnlyAnActiveTopLevelOfficialSignalCanNotify() throws {
+    func testScoreThresholdsForCardsChartsAndNotifications() throws {
+        let target = now.addingTimeInterval(600)
+        for kind in ["direct", "banked", "unknown"] {
+            for score: Double? in [nil, 60, 60.1, 80, 80.1, 93] {
+                var row = signal(kind)
+                row["score"] = score.map { ["value": $0] }
+                row["window"] = ["target_at": stamp(target)]
+                var json = root()
+                json["reset_outlook"] = ["tease_signal": row]
+                let forecast = try parse(json)
+                let card = kind != "banked" && (score ?? 0) > 60
+                XCTAssertEqual(!forecast.cardSignals(at: now).isEmpty, card)
+                XCTAssertEqual(!forecast.notificationSignals(at: now).isEmpty, (score ?? 0) > 80)
+                XCTAssertEqual(forecast.nextDirectReset(after: now, before: now.addingTimeInterval(900)),
+                               card && kind == "direct" ? target : nil)
+            }
+        }
+    }
+    func testUntypedAnnouncementOfBankedHintStaysNotificationOnly() throws {
         var json = root()
-        let row = signal("direct")
-        json["reset_outlook"] = ["display_signal": row]
-        XCTAssertNil(try parse(json).activeOfficialSignal(at: now))
-        json["official_signal"] = row
+        var hint = signal("banked")
+        hint["score"] = ["value": 85]
+        let announcement = signal()
+        json["official_signal"] = announcement
+        json["reset_outlook"] = ["tease_signal": hint, "display_signal": announcement]
         let forecast = try parse(json)
-        XCTAssertEqual(forecast.activeOfficialSignal(at: now)?.id, "post")
-        XCTAssertNil(forecast.activeOfficialSignal(at: now.addingTimeInterval(1801)))
+        XCTAssertTrue(forecast.cardSignals(at: now).isEmpty)
+        XCTAssertEqual(forecast.notificationSignals(at: now).map(\.kind), [.banked])
+    }
+    func testQualifyingSignalsNotifyTogetherAndIgnoreLandedOrStaleEvents() throws {
+        var json = root()
+        var direct = signal("direct", id: "direct")
+        var banked = signal("banked", id: "banked")
+        direct["score"] = ["value": 93]
+        banked["score"] = ["value": 89]
+        json["official_signal"] = direct
+        json["reset_outlook"] = ["tease_signal": banked, "display_signal": direct]
+        let forecast = try parse(json)
+        XCTAssertEqual(forecast.notificationSignals(at: now).map(\.id).sorted(), ["banked", "direct"])
+        XCTAssertTrue(forecast.notificationSignals(at: now.addingTimeInterval(1801)).isEmpty)
         json["last_reset_at"] = stamp(now)
-        XCTAssertNil(try parse(json).activeOfficialSignal(at: now))
+        XCTAssertEqual(try parse(json).notificationSignals(at: now).map(\.id), ["banked"])
     }
 
     @MainActor
@@ -174,7 +207,7 @@ final class ResetForecastTests: XCTestCase {
         let current = Date()
         func forecast(_ id: String) throws -> ResetForecast {
             let json: [String: Any] = ["updated_at": stamp(current), "reset_outlook": [:],
-                "official_signal": ["tweet_id": id, "summary": "Reset announced", "at": stamp(current)]]
+                "official_signal": ["tweet_id": id, "summary": "Reset announced", "at": stamp(current), "score": ["value": 93]]]
             return try ResetForecast.parse(JSONSerialization.data(withJSONObject: json), at: current)
         }
         let first = try forecast("first")
@@ -185,14 +218,14 @@ final class ResetForecastTests: XCTestCase {
             if failed { throw URLError(.cannotConnectToHost) }
             deliveries.append(signal.id)
         }
-        let notifier = OfficialResetNotifier(defaults: defaults, authorize: { allowed }, deliver: send)
+        let notifier = ResetSignalNotifier(defaults: defaults, authorize: { allowed }, deliver: send)
         await notifier.update(first)
         allowed = true
         await notifier.update(first)
         failed = false
         await notifier.update(first)
         await notifier.update(first)
-        let relaunched = OfficialResetNotifier(defaults: defaults, authorize: { true }, deliver: send)
+        let relaunched = ResetSignalNotifier(defaults: defaults, authorize: { true }, deliver: send)
         await relaunched.update(first)
         await relaunched.update(try forecast("second"))
         XCTAssertEqual(deliveries, ["first", "second"])
