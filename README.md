@@ -31,7 +31,7 @@ swift test
 
 推送到 `master` 或推送版本标签都会运行测试，构建 Intel 和 Apple Silicon 通用 App，并完成 Developer ID 签名、公证和票据装订。
 
-- 推送到 `master` 时，工作流将 `ci` 标签移到本次构建的提交，更新同一个公开 Release，并为该发布设置 `--latest=false`。下载地址固定为 [CodexUsage-ci-macOS.zip](https://github.com/kookxiang/codex-usage/releases/download/ci/CodexUsage-ci-macOS.zip)。
+- 推送到 `master` 时，工作流将 `ci` 标签移到本次构建的提交，更新同一个公开预发布。下载地址固定为 [CodexUsage-ci-macOS.zip](https://github.com/kookxiang/codex-usage/releases/download/ci/CodexUsage-ci-macOS.zip)。
 - 推送版本标签（如 `v1.2.3`）时，工作流将 `CodexUsage-1.2.3-macOS.zip` 上传到对应版本的草稿 Release。在 GitHub Releases 页面检查附件后，点击 **Publish release** 公开发布。
 
 ### Sparkle 自动更新
@@ -45,7 +45,7 @@ xcodebuild -resolvePackageDependencies -project CodexUsage.xcodeproj -scheme Cod
 
 在「钥匙串访问」中找到账号为 `com.kookxiang.CodexUsage` 的「Private key for signing Sparkle updates」，将该条目的密码直接保存到这个仓库的 `SPARKLE_PRIVATE_KEY` Secret。后续构建使用同一密钥签署公证后的 ZIP，并将包含签名的 `appcast.xml` 与 ZIP 一起上传。
 
-应用默认自动检查软件更新，发现新版本时会提示安装。点击面板底部的更新时间可手动检查或关闭自动检查，Sparkle 会记住你的选择。CI 安装包跟随 `ci` 发布，版本标签的安装包跟随 GitHub 的 Latest Release。每次 Actions 构建使用递增的运行编号，CI 用户也能收到同一营销版本的新构建。
+应用默认自动检查软件更新，发现新版本时会提示安装。点击面板底部的更新时间可手动检查或关闭自动检查，Sparkle 会记住你的选择。CI 安装包跟随 `ci` 预发布，正式安装包跟随 GitHub 的 Latest Release。每次 Actions 构建使用递增的运行编号，CI 用户也能收到同一营销版本的新构建。
 
 ## 界面交互
 

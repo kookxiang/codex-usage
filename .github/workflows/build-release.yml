@@ -132,7 +132,7 @@ jobs:
           test -n "$(xmllint --xpath "string($enclosure/@*[local-name()='edSignature'])" "$APPCAST_PATH")"
           test "$(xmllint --xpath "string(/rss/channel/item/*[local-name()='version'])" "$APPCAST_PATH")" = "$GITHUB_RUN_NUMBER"
 
-      - name: Update rolling CI release
+      - name: Update rolling CI prerelease
         if: github.ref == 'refs/heads/master'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -144,7 +144,7 @@ jobs:
             gh api --method POST "$refs" -f ref=refs/tags/ci -f sha="$GITHUB_SHA" > /dev/null
           fi
 
-          details=(--title "CI build $VERSION ($GITHUB_RUN_NUMBER)" --notes "Notarized build from master commit $GITHUB_SHA." --prerelease=false --latest=false)
+          details=(--title "CI build $VERSION ($GITHUB_RUN_NUMBER)" --notes "Notarized build from master commit $GITHUB_SHA." --prerelease --latest=false)
           if gh release view ci > /dev/null; then
             gh release upload ci "$ZIP_PATH" --clobber
             gh release upload ci "$APPCAST_PATH" --clobber
