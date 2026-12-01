@@ -41,7 +41,7 @@ public struct ResetForecast: Codable {
         return signals.filter { $0.expiresAt > now && $0.postedAt <= now.addingTimeInterval(300) }
     }
     public func cardSignals(at now: Date) -> [ResetSignal] {
-        activeSignals(at: now).filter { $0.kind != .banked && $0.url != nil && ($0.score ?? 0) > 60 }
+        activeSignals(at: now).filter { $0.url != nil && ($0.score ?? 0) > 60 }
     }
     public func notificationSignals(at now: Date) -> [ResetSignal] {
         var candidates = activeSignals(at: now)

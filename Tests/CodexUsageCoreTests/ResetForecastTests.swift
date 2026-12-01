@@ -165,7 +165,7 @@ final class ResetForecastTests: XCTestCase {
                 var json = root()
                 json["reset_outlook"] = ["tease_signal": row]
                 let forecast = try parse(json)
-                let card = kind != "banked" && (score ?? 0) > 60
+                let card = (score ?? 0) > 60
                 XCTAssertEqual(!forecast.cardSignals(at: now).isEmpty, card)
                 XCTAssertEqual(!forecast.notificationSignals(at: now).isEmpty, (score ?? 0) > 80)
                 XCTAssertEqual(forecast.nextDirectReset(after: now, before: now.addingTimeInterval(900)),
@@ -173,7 +173,7 @@ final class ResetForecastTests: XCTestCase {
             }
         }
     }
-    func testUntypedAnnouncementOfBankedHintStaysNotificationOnly() throws {
+    func testUntypedAnnouncementOfBankedHintKeepsBankedCardAndNotification() throws {
         var json = root()
         var hint = signal("banked")
         hint["score"] = ["value": 85]
@@ -181,7 +181,7 @@ final class ResetForecastTests: XCTestCase {
         json["official_signal"] = announcement
         json["reset_outlook"] = ["tease_signal": hint, "display_signal": announcement]
         let forecast = try parse(json)
-        XCTAssertTrue(forecast.cardSignals(at: now).isEmpty)
+        XCTAssertEqual(forecast.cardSignals(at: now).map(\.kind), [.banked])
         XCTAssertEqual(forecast.notificationSignals(at: now).map(\.kind), [.banked])
     }
     func testQualifyingSignalsNotifyTogetherAndIgnoreLandedOrStaleEvents() throws {
