@@ -29,6 +29,12 @@ public struct ResetForecast: Codable {
     public var updatedAt: Date
     public var checkedAt: Date
     public var signals: [ResetSignal]
+    private var officialSignal: ResetSignal?
+    public func activeOfficialSignal(at now: Date) -> ResetSignal? {
+        guard isFresh(at: now), let officialSignal, officialSignal.expiresAt > now,
+              officialSignal.postedAt <= now.addingTimeInterval(300) else { return nil }
+        return officialSignal
+    }
     public func isFresh(at now: Date) -> Bool { now.timeIntervalSince(updatedAt) <= 1800 && updatedAt <= now.addingTimeInterval(300) }
     public func activeSignals(at now: Date) -> [ResetSignal] {
         guard isFresh(at: now) else { return [] }
@@ -44,7 +50,19 @@ public struct ResetForecast: Codable {
               let updated = date(root["updated_at"]), updated <= now.addingTimeInterval(300),
               root["reset_outlook"] is [String: Any] || root["probabilities"] is [String: Any] else { throw URLError(.cannotParseResponse) }
         let outlook = root["reset_outlook"] as? [String: Any] ?? [:]
+        func hasLanded(_ signal: ResetSignal) -> Bool {
+            let landed: Date?
+            switch signal.kind {
+            case .direct: landed = date(root["last_reset_at"])
+            case .banked:
+                let last = outlook["last_opportunity"] as? [String: Any] ?? [:]
+                landed = (last["types"] as? [String])?.contains("banked") == true ? date(last["at"]) : nil
+            case .unknown: landed = nil
+            }
+            return landed.map { $0 >= signal.postedAt } ?? false
+        }
         var signals: [String: ResetSignal] = [:]
+        var official = (root["official_signal"] as? [String: Any]).flatMap { signal($0, announced: true, now: now) }
         // An explicit null in the combined outlook withdraws the legacy signal.
         // Fall back only when the nested field is absent, never when it is null.
         let candidates: [(Any?, Bool)] = [
@@ -54,20 +72,14 @@ public struct ResetForecast: Codable {
         for (value, announced) in candidates {
             guard let row = value as? [String: Any],
                   let signal = signal(row, announced: announced, now: now) else { continue }
-            let landed: Date?
-            switch signal.kind {
-            case .direct: landed = date(root["last_reset_at"])
-            case .banked:
-                let last = outlook["last_opportunity"] as? [String: Any] ?? [:]
-                landed = (last["types"] as? [String])?.contains("banked") == true ? date(last["at"]) : nil
-            case .unknown: landed = nil
-            }
-            if let landed, landed >= signal.postedAt { signals.removeValue(forKey: signal.id); continue }
+            if announced, signal.id == official?.id { official = signal }
+            if hasLanded(signal) { signals.removeValue(forKey: signal.id); continue }
             if let previous = signals[signal.id], previous.announced && !signal.announced { continue }
             signals[signal.id] = signal
         }
         return ResetForecast(updatedAt: updated, checkedAt: now,
-            signals: signals.values.sorted { $0.postedAt > $1.postedAt })
+            signals: signals.values.sorted { $0.postedAt > $1.postedAt },
+            officialSignal: official.flatMap { hasLanded($0) ? nil : $0 })
     }
     private static func score(_ row: [String: Any]) -> Int? {
         guard let score = row["score"] as? [String: Any], let value = score["value"] as? NSNumber,
@@ -102,7 +114,7 @@ public struct ResetForecast: Codable {
 
 public final class ResetForecastService {
     private struct Cache: Codable { var parsingVersion: Int; var forecast: ResetForecast }
-    private static let parsingVersion = 3
+    private static let parsingVersion = 4
     public private(set) var forecast: ResetForecast?
     public private(set) var error: String?
     public private(set) var refreshing = false

@@ -1,5 +1,6 @@
 import XCTest
 @testable import CodexUsageCore
+@testable import CodexUsage
 
 final class ResetForecastTests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 1_794_480_000)
@@ -151,6 +152,50 @@ final class ResetForecastTests: XCTestCase {
         json["tease_signal"] = row
         XCTAssertEqual(try parse(json).signals.count, 1)
         XCTAssertTrue(try parse(json).linkedSignals(at: now).isEmpty)
+    }
+    func testOnlyAnActiveTopLevelOfficialSignalCanNotify() throws {
+        var json = root()
+        let row = signal("direct")
+        json["reset_outlook"] = ["display_signal": row]
+        XCTAssertNil(try parse(json).activeOfficialSignal(at: now))
+        json["official_signal"] = row
+        let forecast = try parse(json)
+        XCTAssertEqual(forecast.activeOfficialSignal(at: now)?.id, "post")
+        XCTAssertNil(forecast.activeOfficialSignal(at: now.addingTimeInterval(1801)))
+        json["last_reset_at"] = stamp(now)
+        XCTAssertNil(try parse(json).activeOfficialSignal(at: now))
+    }
+
+    @MainActor
+    func testOfficialNotificationRetriesAndDeduplicatesAcrossLaunches() async throws {
+        let suite = "ResetForecastTests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let current = Date()
+        func forecast(_ id: String) throws -> ResetForecast {
+            let json: [String: Any] = ["updated_at": stamp(current), "reset_outlook": [:],
+                "official_signal": ["tweet_id": id, "summary": "Reset announced", "at": stamp(current)]]
+            return try ResetForecast.parse(JSONSerialization.data(withJSONObject: json), at: current)
+        }
+        let first = try forecast("first")
+        var allowed = false
+        var failed = true
+        var deliveries: [String] = []
+        let send: (ResetSignal) async throws -> Void = { signal in
+            if failed { throw URLError(.cannotConnectToHost) }
+            deliveries.append(signal.id)
+        }
+        let notifier = OfficialResetNotifier(defaults: defaults, authorize: { allowed }, deliver: send)
+        await notifier.update(first)
+        allowed = true
+        await notifier.update(first)
+        failed = false
+        await notifier.update(first)
+        await notifier.update(first)
+        let relaunched = OfficialResetNotifier(defaults: defaults, authorize: { true }, deliver: send)
+        await relaunched.update(first)
+        await relaunched.update(try forecast("second"))
+        XCTAssertEqual(deliveries, ["first", "second"])
     }
     func testRefreshDeduplicatesCachesAndPreservesDataOnFailure() throws {
         let queue = DispatchQueue(label: "reset-forecast-test")

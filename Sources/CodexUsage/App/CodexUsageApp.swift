@@ -1,6 +1,8 @@
 import AppKit
 import SwiftUI
 import Combine
+import UserNotifications
+import OSLog
 import CodexUsageCore
 #if !SWIFT_PACKAGE
 import Sparkle
@@ -15,17 +17,28 @@ import Sparkle
         withExtendedLifetime(delegate) { app.run() }
     }
 }
-@MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
+@MainActor final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
     private var status: NSStatusItem!
     private let popover = NSPopover()
     private var model: UsageModel!
     private var cancellable: AnyCancellable?
+    private var forecastSubscription: AnyCancellable?
     private var appearanceObservation: NSKeyValueObservation?
     private var observers: [NSObjectProtocol] = []
     func applicationDidFinishLaunching(_ notification: Notification) {
         let peers = NSRunningApplication.runningApplications(withBundleIdentifier: "com.kookxiang.CodexUsage")
         if peers.contains(where: { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier }) { NSApp.terminate(nil); return }
         model = UsageModel()
+        if Bundle.main.bundleURL.pathExtension == "app" {
+            let center = UNUserNotificationCenter.current()
+            center.delegate = self
+            let notifier = OfficialResetNotifier()
+            forecastSubscription = model.$resetForecast
+                .removeDuplicates { $0?.checkedAt == $1?.checkedAt }
+                .sink { forecast in
+                    Task { await notifier.update(forecast) }
+                }
+        }
         status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         status.button?.target = self; status.button?.action = #selector(toggle)
         status.button?.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
@@ -60,6 +73,15 @@ import Sparkle
         observers.append(NotificationCenter.default.addObserver(forName: NSNotification.Name.NSSystemTimeZoneDidChange, object: nil, queue: .main) { [weak self] _ in Task { @MainActor in self?.model.wake() } })
         if ProcessInfo.processInfo.arguments.contains("--show") { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.toggle() } }
     }
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                            willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+        [.banner, .list]
+    }
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                            didReceive response: UNNotificationResponse) async {
+        guard response.actionIdentifier == UNNotificationDefaultActionIdentifier else { return }
+        await MainActor.run { if !popover.isShown { toggle() } }
+    }
     private func updatePopoverAppearance() {
         let dark = NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
         popover.appearance = NSAppearance(named: dark ? .vibrantDark : .vibrantLight)
@@ -70,6 +92,56 @@ import Sparkle
         else { NSApp.activate(ignoringOtherApps: true); popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY); popover.contentViewController?.view.window?.makeKey() }
     }
     func applicationWillTerminate(_ notification: Notification) { model?.stop() }
+}
+
+@MainActor
+final class OfficialResetNotifier {
+    private let defaults: UserDefaults
+    private let authorize: () async throws -> Bool
+    private let deliver: (ResetSignal) async throws -> Void
+    private var latest: ResetForecast?
+    private var inFlight = Set<String>()
+    private let historyKey = "notifiedOfficialResetPosts"
+
+    init(defaults: UserDefaults = .standard,
+         authorize: @escaping () async throws -> Bool = {
+             try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert])
+         },
+         deliver: @escaping (ResetSignal) async throws -> Void = { signal in
+             let content = UNMutableNotificationContent()
+             content.title = "Codex · " + signal.kind.title
+             content.body = [signal.targetAt.map { "预计 " + UsageFormat.localDate($0) },
+                             signal.score.map { "概率 \($0)%" }, signal.quote]
+                 .compactMap { $0 }.joined(separator: "  ")
+             try await UNUserNotificationCenter.current().add(
+                 UNNotificationRequest(identifier: "official-reset-" + signal.id, content: content, trigger: nil))
+         }) {
+        self.defaults = defaults
+        self.authorize = authorize
+        self.deliver = deliver
+    }
+
+    func update(_ forecast: ResetForecast?) async {
+        latest = forecast
+        guard let signal = forecast?.activeOfficialSignal(at: Date()),
+              defaults.dictionary(forKey: historyKey)?[signal.id] == nil,
+              inFlight.insert(signal.id).inserted else { return }
+        defer { inFlight.remove(signal.id) }
+        do {
+            guard try await authorize(), let current = latest?.activeOfficialSignal(at: Date()),
+                  current.id == signal.id else { return }
+            try await deliver(current)
+            // The parser accepts posts up to seven days old. Keep their IDs for that whole period.
+            let cutoff = Date().addingTimeInterval(-7 * 86400).timeIntervalSince1970
+            var history = (defaults.dictionary(forKey: historyKey) as? [String: Double] ?? [:])
+                .filter { $0.value >= cutoff }
+            history[current.id] = current.postedAt.timeIntervalSince1970
+            defaults.set(history, forKey: historyKey)
+        } catch {
+            Logger(subsystem: "com.kookxiang.CodexUsage", category: "notifications")
+                .error("Reset notification failed: \(error.localizedDescription, privacy: .public)")
+        }
+    }
 }
 
 #if !SWIFT_PACKAGE
