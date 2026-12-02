@@ -4,7 +4,7 @@ import CoreFoundation
 public enum ResetEventKind: String, Codable, CaseIterable {
     case direct, banked, unknown
     public var title: String {
-        switch self { case .direct: return "直接重置"; case .banked: return "发放重置卡"; case .unknown: return "重置" }
+        switch self { case .direct: return "直接重置"; case .banked: return "发放重置卡"; case .unknown: return "重置相关消息" }
     }
     public var symbol: String {
         switch self { case .direct: return "arrow.clockwise"; case .banked: return "ticket"; case .unknown: return "questionmark.circle" }
@@ -21,7 +21,6 @@ public struct ResetSignal: Codable, Identifiable, Equatable {
     public var score: Double?
     public var quote: String
     public var url: URL?
-    public var title: String { (announced ? "预计" : "可能") + kind.title }
     public var status: String { announced ? "已发布预告 · 待确认" : "有相关暗示 · 待确认" }
 }
 

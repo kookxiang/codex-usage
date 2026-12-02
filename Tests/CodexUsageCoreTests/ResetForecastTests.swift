@@ -22,7 +22,7 @@ final class ResetForecastTests: XCTestCase {
     }
     func testBankedHintNeverBecomesDirectResetOrStandaloneBankedProbability() throws {
         let forecast = try parse(root())
-        XCTAssertEqual(forecast.signals.first?.title, "可能发放重置卡")
+        XCTAssertEqual(forecast.signals.first?.kind.title, "发放重置卡")
         XCTAssertNil(forecast.signals.first?.score)
         XCTAssertEqual(forecast.signals.count, 1)
         XCTAssertEqual(forecast.signals.first?.kind, .banked)
@@ -130,7 +130,9 @@ final class ResetForecastTests: XCTestCase {
         XCTAssertEqual(direct.targetAt, target)
         XCTAssertEqual(direct.expiresAt, end)
         XCTAssertEqual(direct.score, 93)
-        XCTAssertEqual(forecast.signals.first { $0.kind == .banked }?.score, 65)
+        let hint = try XCTUnwrap(forecast.signals.first { $0.kind == .banked })
+        XCTAssertEqual(hint.score, 65)
+        XCTAssertEqual(UsageFormat.resetTime(hint, now: now), "可能在 " + UsageFormat.localDate(now.addingTimeInterval(60)))
         XCTAssertEqual(forecast.nextDirectReset(after: now, before: end), target)
         XCTAssertNil(forecast.nextDirectReset(after: now, before: target))
         XCTAssertNil(forecast.nextDirectReset(after: now.addingTimeInterval(1801), before: end))
@@ -152,7 +154,7 @@ final class ResetForecastTests: XCTestCase {
         json["reset_outlook"] = ["display_signal": row]
         let initial = try parse(json)
         let first = try XCTUnwrap(initial.cardSignals(at: now).first)
-        XCTAssertEqual(first.title, "预计直接重置")
+        XCTAssertEqual(first.kind.title, "直接重置")
         XCTAssertEqual(UsageFormat.resetTime(first, now: now), "预计 " + UsageFormat.localDate(target))
         XCTAssertEqual(UsageFormat.resetTime(first, now: target), "原定于 " + UsageFormat.localDate(target))
 

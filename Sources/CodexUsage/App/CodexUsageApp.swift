@@ -109,7 +109,7 @@ final class ResetSignalNotifier {
          },
          deliver: @escaping (ResetSignal) async throws -> Void = { signal in
              let content = UNMutableNotificationContent()
-             content.title = "Codex · " + signal.title
+             content.title = "Codex · " + signal.kind.title
              content.body = [UsageFormat.resetTime(signal, now: Date()),
                              signal.score.map { "概率 \($0.formatted())%" }, "原文「" + signal.quote + "」"]
                  .compactMap { $0 }.joined(separator: "  ")

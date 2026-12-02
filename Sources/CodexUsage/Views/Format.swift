@@ -17,7 +17,8 @@ enum UsageFormat {
     }
     static func resetTime(_ signal: ResetSignal, now: Date) -> String? {
         guard let target = signal.targetAt else { return nil }
-        return (target <= now ? "原定于 " : "预计 ") + localDate(target)
+        if target <= now { return "原定于 " + localDate(target) }
+        return (signal.announced ? "预计 " : "可能在 ") + localDate(target)
     }
     static func localDate(_ date: Date) -> String { date.formatted(.dateTime.month(.twoDigits).day(.twoDigits).hour().minute().locale(Locale(identifier: "zh_CN"))) }
     static func weekdayTime(_ date: Date) -> String {

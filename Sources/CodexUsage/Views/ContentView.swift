@@ -261,7 +261,7 @@ private struct ResetMessageRow: View {
                 Image(systemName: signal.kind.symbol).font(.system(size: 16))
                     .foregroundStyle(.secondary).frame(width: 20).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(signal.title).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.primary)
+                    Text(signal.kind.title).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.primary)
                     Text(signal.status).font(.system(size: 10)).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 2)
