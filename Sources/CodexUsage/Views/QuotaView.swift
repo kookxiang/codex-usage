@@ -54,7 +54,7 @@ struct QuotaView: View {
                     estimateRow("重置卡到期时", quota: quota, date: expiry, event: "到期")
                 }
                 if let target {
-                    estimateRow("预估重置时", quota: quota, date: target, event: "预计重置")
+                    estimateRow("预计重置时", quota: quota, date: target, event: "预计重置")
                 }
                 quotaChart(quota, start: start, end: end, expiry: expiry, target: target)
                     .help("重置于 \(UsageFormat.localDate(end))\n周期起点缺少记录时按 100% 绘制参考起点，不计入真实采样或预测。\n灰色短虚线表示按周期匀速用完额度。"

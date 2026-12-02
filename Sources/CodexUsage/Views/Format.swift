@@ -1,4 +1,5 @@
 import Foundation
+import CodexUsageCore
 
 enum UsageFormat {
     static func tokens(_ value: Int64) -> String {
@@ -13,6 +14,10 @@ enum UsageFormat {
         if minutes >= 1440 { return "还剩 \(minutes / 1440) 天 \(minutes % 1440 / 60) 小时" }
         if minutes >= 60 { return "还剩 \(minutes / 60) 小时 \(minutes % 60) 分" }
         return "还剩 \(minutes) 分钟"
+    }
+    static func resetTime(_ signal: ResetSignal, now: Date) -> String? {
+        guard let target = signal.targetAt else { return nil }
+        return (target <= now ? "原定于 " : "预计 ") + localDate(target)
     }
     static func localDate(_ date: Date) -> String { date.formatted(.dateTime.month(.twoDigits).day(.twoDigits).hour().minute().locale(Locale(identifier: "zh_CN"))) }
     static func weekdayTime(_ date: Date) -> String {

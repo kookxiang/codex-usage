@@ -22,6 +22,7 @@ final class ResetForecastTests: XCTestCase {
     }
     func testBankedHintNeverBecomesDirectResetOrStandaloneBankedProbability() throws {
         let forecast = try parse(root())
+        XCTAssertEqual(forecast.signals.first?.title, "可能发放重置卡")
         XCTAssertNil(forecast.signals.first?.score)
         XCTAssertEqual(forecast.signals.count, 1)
         XCTAssertEqual(forecast.signals.first?.kind, .banked)
@@ -140,6 +141,54 @@ final class ResetForecastTests: XCTestCase {
         json["reset_outlook"] = ["display_signal": row]
         XCTAssertNil(try parse(json).nextDirectReset(after: now, before: end))
     }
+    func testDelayedAnnouncementKeepsItsTargetUntilRescheduledWithdrawnOrLanded() throws {
+        let target = now.addingTimeInterval(600)
+        let later = target.addingTimeInterval(7200)
+        var row = signal("global")
+        row["expires_at"] = nil
+        row["score"] = ["value": 93]
+        row["window"] = ["target_at": stamp(target), "end_at": stamp(target.addingTimeInterval(3600))]
+        var json = root()
+        json["reset_outlook"] = ["display_signal": row]
+        let initial = try parse(json)
+        let first = try XCTUnwrap(initial.cardSignals(at: now).first)
+        XCTAssertEqual(first.title, "预计直接重置")
+        XCTAssertEqual(UsageFormat.resetTime(first, now: now), "预计 " + UsageFormat.localDate(target))
+        XCTAssertEqual(UsageFormat.resetTime(first, now: target), "原定于 " + UsageFormat.localDate(target))
+
+        // The service reloads its last parsed forecast from disk after a restart.
+        let cached = try JSONDecoder().decode(ResetForecast.self, from: JSONEncoder().encode(initial))
+        json["updated_at"] = stamp(later)
+        func refresh(previous: ResetForecast = cached) throws -> ResetForecast {
+            try ResetForecast.parse(JSONSerialization.data(withJSONObject: json), at: later, previous: previous)
+        }
+        XCTAssertEqual(try refresh().cardSignals(at: later).first?.targetAt, target)
+        row["window"] = NSNull()
+        json["reset_outlook"] = ["display_signal": row]
+        let delayed = try refresh()
+        let card = try XCTUnwrap(delayed.cardSignals(at: later).first)
+        XCTAssertEqual(card.id, first.id)
+        XCTAssertEqual(UsageFormat.resetTime(card, now: later), "原定于 " + UsageFormat.localDate(target))
+        XCTAssertNil(delayed.nextDirectReset(after: later, before: later.addingTimeInterval(86400)))
+        XCTAssertTrue(delayed.cardSignals(at: later.addingTimeInterval(1801)).isEmpty)
+
+        let revised = later.addingTimeInterval(1800)
+        row["window"] = ["target_at": stamp(revised)]
+        json["reset_outlook"] = ["display_signal": row]
+        XCTAssertEqual(try refresh(previous: delayed).cardSignals(at: later).first?.targetAt, revised)
+        var other = signal("global", id: "new-post")
+        other["expires_at"] = nil
+        other["score"] = ["value": 90]
+        json["reset_outlook"] = ["display_signal": other]
+        let newCard = try XCTUnwrap(refresh().cardSignals(at: later).first)
+        XCTAssertNil(UsageFormat.resetTime(newCard, now: later))
+        json["reset_outlook"] = ["display_signal": NSNull()]
+        XCTAssertTrue(try refresh().cardSignals(at: later).isEmpty)
+        json["reset_outlook"] = ["display_signal": row]
+        json["last_reset_at"] = stamp(later)
+        XCTAssertTrue(try refresh().cardSignals(at: later).isEmpty)
+    }
+
     func testMessageModuleRequiresFreshSignalWithOriginalLink() throws {
         var row = signal("direct")
         row["score"] = ["value": 81]

@@ -31,7 +31,7 @@ struct ContentView: View {
                             resetSection(now: context.date)
                         }
                         if let signals = model.resetForecast?.cardSignals(at: context.date), !signals.isEmpty {
-                            ResetForecastView(signals: signals)
+                            ResetForecastView(signals: signals, now: context.date)
                         }
                     }.padding(18)
                         .background(GeometryReader { g in Color.clear.preference(key: ContentHeight.self, value: g.size.height) })
@@ -238,11 +238,12 @@ private struct SoftwareUpdateControls: View {
 
 private struct ResetForecastView: View {
     let signals: [ResetSignal]
+    let now: Date
     var body: some View {
         VStack(spacing: 7) {
             ForEach(signals) { signal in
                 if let url = signal.url {
-                    ResetMessageRow(signal: signal, url: url)
+                    ResetMessageRow(signal: signal, url: url, now: now)
                 }
             }
         }
@@ -252,6 +253,7 @@ private struct ResetForecastView: View {
 private struct ResetMessageRow: View {
     let signal: ResetSignal
     let url: URL
+    let now: Date
     @State private var hovering = false
     var body: some View {
         Link(destination: url) {
@@ -259,12 +261,12 @@ private struct ResetMessageRow: View {
                 Image(systemName: signal.kind.symbol).font(.system(size: 16))
                     .foregroundStyle(.secondary).frame(width: 20).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(signal.kind.title).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.primary)
+                    Text(signal.title).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.primary)
                     Text(signal.status).font(.system(size: 10)).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 2)
                 VStack(alignment: .trailing, spacing: 4) {
-                    Text(signal.targetAt.map { "预计 " + UsageFormat.localDate($0) } ?? "时间待定")
+                    Text(UsageFormat.resetTime(signal, now: now) ?? "时间待定")
                     Text(signal.score.map { "概率 \($0.formatted())%" } ?? "概率未提供")
                         .foregroundStyle(.secondary)
                 }.font(.system(size: 11)).fixedSize()
@@ -275,7 +277,7 @@ private struct ResetMessageRow: View {
         }
         .buttonStyle(ResetMessageStyle(hovering: hovering))
         .onHover { hovering = $0 }
-        .help(signal.quote + "\n概率取自该条公告的信号评分。")
+        .help("原文「" + signal.quote + "」\n概率取自该条消息的信号评分。")
         .accessibilityElement(children: .combine)
         .accessibilityHint("打开原始消息")
     }

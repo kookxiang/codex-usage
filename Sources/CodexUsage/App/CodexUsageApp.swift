@@ -109,9 +109,9 @@ final class ResetSignalNotifier {
          },
          deliver: @escaping (ResetSignal) async throws -> Void = { signal in
              let content = UNMutableNotificationContent()
-             content.title = "Codex · " + signal.kind.title
-             content.body = [signal.targetAt.map { "预计 " + UsageFormat.localDate($0) },
-                             signal.score.map { "概率 \($0.formatted())%" }, signal.quote]
+             content.title = "Codex · " + signal.title
+             content.body = [UsageFormat.resetTime(signal, now: Date()),
+                             signal.score.map { "概率 \($0.formatted())%" }, "原文「" + signal.quote + "」"]
                  .compactMap { $0 }.joined(separator: "  ")
              try await UNUserNotificationCenter.current().add(
                  UNNotificationRequest(identifier: "official-reset-" + signal.id, content: content, trigger: nil))

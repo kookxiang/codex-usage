@@ -4,7 +4,7 @@ import CoreFoundation
 public enum ResetEventKind: String, Codable, CaseIterable {
     case direct, banked, unknown
     public var title: String {
-        switch self { case .direct: return "直接重置"; case .banked: return "发放重置卡"; case .unknown: return "重置相关消息" }
+        switch self { case .direct: return "直接重置"; case .banked: return "发放重置卡"; case .unknown: return "重置" }
     }
     public var symbol: String {
         switch self { case .direct: return "arrow.clockwise"; case .banked: return "ticket"; case .unknown: return "questionmark.circle" }
@@ -21,7 +21,8 @@ public struct ResetSignal: Codable, Identifiable, Equatable {
     public var score: Double?
     public var quote: String
     public var url: URL?
-    public var status: String { announced ? "已宣布 · 等待落地" : "有相关暗示 · 尚未确认" }
+    public var title: String { (announced ? "预计" : "可能") + kind.title }
+    public var status: String { announced ? "已发布预告 · 待确认" : "有相关暗示 · 待确认" }
 }
 
 public struct ResetForecast: Codable {
@@ -54,7 +55,7 @@ public struct ResetForecast: Codable {
         cardSignals(at: now).filter { $0.kind == .direct }.compactMap(\.targetAt)
             .filter { now < $0 && $0 < cycleEnd }.min()
     }
-    public static func parse(_ data: Data, at now: Date = Date()) throws -> ResetForecast {
+    public static func parse(_ data: Data, at now: Date = Date(), previous: ResetForecast? = nil) throws -> ResetForecast {
         guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let updated = date(root["updated_at"]), updated <= now.addingTimeInterval(300),
               root["reset_outlook"] is [String: Any] || root["probabilities"] is [String: Any] else { throw URLError(.cannotParseResponse) }
@@ -70,8 +71,17 @@ public struct ResetForecast: Codable {
             }
             return landed.map { $0 >= signal.postedAt } ?? false
         }
+        func restoringTarget(_ signal: ResetSignal) -> ResetSignal {
+            guard signal.targetAt == nil, let previous else { return signal }
+            let prior = previous.signals.first { $0.id == signal.id } ?? previous.officialSignal
+            guard let prior, prior.id == signal.id, prior.postedAt == signal.postedAt,
+                  prior.kind == signal.kind || prior.kind == .unknown || signal.kind == .unknown else { return signal }
+            var restored = signal
+            restored.targetAt = prior.targetAt
+            return restored
+        }
         var signals: [String: ResetSignal] = [:]
-        var official = (root["official_signal"] as? [String: Any]).flatMap { signal($0, announced: true, now: now) }
+        var official = (root["official_signal"] as? [String: Any]).flatMap { signal($0, announced: true, now: now, updated: updated) }
         // An explicit null in the combined outlook withdraws the legacy signal.
         // Fall back only when the nested field is absent, never when it is null.
         let candidates: [(Any?, Bool)] = [
@@ -80,7 +90,7 @@ public struct ResetForecast: Codable {
         ]
         for (value, announced) in candidates {
             guard let row = value as? [String: Any],
-                  var signal = signal(row, announced: announced, now: now) else { continue }
+                  var signal = signal(row, announced: announced, now: now, updated: updated) else { continue }
             // The announcement can repeat a typed hint without repeating its metadata.
             if let prior = signals[signal.id] ?? (official?.id == signal.id ? official : nil) {
                 if signal.kind == .unknown { signal.kind = prior.kind }
@@ -89,7 +99,8 @@ public struct ResetForecast: Codable {
             }
             signals[signal.id] = signal
         }
-        if let id = official?.id, let resolved = signals[id] { official = resolved }
+        signals = signals.mapValues(restoringTarget)
+        if let announcement = official { official = signals[announcement.id] ?? restoringTarget(announcement) }
         return ResetForecast(updatedAt: updated, checkedAt: now,
             signals: signals.values.filter { !hasLanded($0) }.sorted { $0.postedAt > $1.postedAt },
             officialSignal: official.flatMap { hasLanded($0) ? nil : $0 })
@@ -99,14 +110,19 @@ public struct ResetForecast: Codable {
               CFGetTypeID(value) != CFBooleanGetTypeID(), (0...100).contains(value.doubleValue) else { return nil }
         return value.doubleValue
     }
-    private static func signal(_ row: [String: Any], announced: Bool, now: Date) -> ResetSignal? {
+    private static func signal(_ row: [String: Any], announced: Bool, now: Date, updated: Date) -> ResetSignal? {
         let post = row["post"] as? [String: Any] ?? row
         guard let posted = date(post["at"]), posted <= now.addingTimeInterval(300),
               now.timeIntervalSince(posted) < 7 * 86400,
               let id = (post["id"] ?? post["tweet_id"]) as? String,
               let quote = (post["quote"] ?? post["text"] ?? post["summary"]) as? String, !quote.isEmpty else { return nil }
         let window = row["window"] as? [String: Any] ?? [:]
-        let expires = date(row["expires_at"]) ?? date(window["end_at"]) ?? posted.addingTimeInterval(60 * 3600)
+        var windowEnd = date(window["end_at"])
+        if announced, let end = windowEnd {
+            // A fresh feed can continue to report an announcement after its scheduled window.
+            windowEnd = max(end, updated.addingTimeInterval(1800))
+        }
+        let expires = date(row["expires_at"]) ?? windowEnd ?? posted.addingTimeInterval(60 * 3600)
         guard expires > now else { return nil }
         let type = row["reset_type"] as? String ?? row["reset_kind"] as? String
         let kind: ResetEventKind
@@ -156,7 +172,7 @@ public final class ResetForecastService {
                 self.task = nil; self.refreshing = false
                 defer { self.onChange?() }
                 guard failure == nil, let response = response as? HTTPURLResponse, response.statusCode == 200,
-                      let data, data.count <= 1024 * 1024, let parsed = try? ResetForecast.parse(data) else {
+                      let data, data.count <= 1024 * 1024, let parsed = try? ResetForecast.parse(data, previous: self.forecast) else {
                     self.failures += 1
                     self.nextAttempt = Date().addingTimeInterval(min(900, pow(2, Double(min(self.failures - 1, 4))) * 60))
                     self.error = "重置动态更新失败，稍后重试"; return
