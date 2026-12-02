@@ -18,6 +18,7 @@ public struct ResetSignal: Codable, Identifiable, Equatable {
     public var postedAt: Date
     public var expiresAt: Date
     public var targetAt: Date?
+    public var targetKind: String?
     public var score: Double?
     public var quote: String
     public var url: URL?
@@ -60,15 +61,22 @@ public struct ResetForecast: Codable {
               root["reset_outlook"] is [String: Any] || root["probabilities"] is [String: Any] else { throw URLError(.cannotParseResponse) }
         let outlook = root["reset_outlook"] as? [String: Any] ?? [:]
         func hasLanded(_ signal: ResetSignal) -> Bool {
+            let last = outlook["last_opportunity"] as? [String: Any] ?? [:]
+            let opportunityAt = date(last["at"])
+            let types = last["types"] as? [String] ?? []
             let landed: Date?
+            let type: String
             switch signal.kind {
-            case .direct: landed = date(root["last_reset_at"])
-            case .banked:
-                let last = outlook["last_opportunity"] as? [String: Any] ?? [:]
-                landed = (last["types"] as? [String])?.contains("banked") == true ? date(last["at"]) : nil
-            case .unknown: landed = nil
+            case .direct: type = "global"; landed = date(root["last_reset_at"])
+            case .banked: type = "banked"; landed = types.contains(type) ? opportunityAt : nil
+            case .unknown: return false
             }
-            return landed.map { $0 >= signal.postedAt } ?? false
+            guard let landed, landed >= signal.postedAt else { return false }
+            if types.contains(type), opportunityAt == landed,
+               let members = last["member_ids"] as? [String], !members.isEmpty {
+                return members.contains(signal.id)
+            }
+            return true
         }
         func restoringTarget(_ signal: ResetSignal) -> ResetSignal {
             guard signal.targetAt == nil, let previous else { return signal }
@@ -77,6 +85,7 @@ public struct ResetForecast: Codable {
                   prior.kind == signal.kind || prior.kind == .unknown || signal.kind == .unknown else { return signal }
             var restored = signal
             restored.targetAt = prior.targetAt
+            restored.targetKind = prior.targetKind
             return restored
         }
         var signals: [String: ResetSignal] = [:]
@@ -94,7 +103,10 @@ public struct ResetForecast: Codable {
             if let prior = signals[signal.id] ?? (official?.id == signal.id ? official : nil) {
                 if signal.kind == .unknown { signal.kind = prior.kind }
                 signal.score = signal.score ?? prior.score
-                signal.targetAt = signal.targetAt ?? prior.targetAt
+                if signal.targetAt == nil {
+                    signal.targetAt = prior.targetAt
+                    signal.targetKind = prior.targetKind
+                }
             }
             signals[signal.id] = signal
         }
@@ -130,7 +142,7 @@ public struct ResetForecast: Codable {
             guard url.scheme == "https", ["x.com", "twitter.com", "codex-reset.com"].contains(url.host?.lowercased() ?? "") else { return nil }; return url
         }
         return ResetSignal(id: id, kind: kind, announced: announced, postedAt: posted, expiresAt: expires,
-            targetAt: date(window["target_at"]), score: score(row), quote: quote, url: url)
+            targetAt: date(window["target_at"]), targetKind: window["target_kind"] as? String, score: score(row), quote: quote, url: url)
     }
     private static func date(_ value: Any?) -> Date? {
         guard let text = value as? String else { return nil }
@@ -142,7 +154,7 @@ public struct ResetForecast: Codable {
 
 public final class ResetForecastService {
     private struct Cache: Codable { var parsingVersion: Int; var forecast: ResetForecast }
-    private static let parsingVersion = 5
+    private static let parsingVersion = 6
     public private(set) var forecast: ResetForecast?
     public private(set) var error: String?
     public private(set) var refreshing = false
@@ -156,8 +168,11 @@ public final class ResetForecastService {
     public init(directory: URL, queue: DispatchQueue, session: URLSession = .shared) {
         self.queue = queue; self.session = session; cacheURL = directory.appendingPathComponent("reset-forecast.json")
         if let data = try? Data(contentsOf: cacheURL), let cached = try? JSONDecoder().decode(Cache.self, from: data),
-           cached.parsingVersion == Self.parsingVersion {
-            forecast = cached.forecast; nextAttempt = cached.forecast.checkedAt.addingTimeInterval(600)
+           [5, Self.parsingVersion].contains(cached.parsingVersion) {
+            forecast = cached.forecast
+            if cached.parsingVersion == Self.parsingVersion {
+                nextAttempt = cached.forecast.checkedAt.addingTimeInterval(600)
+            }
         }
     }
     public func refreshIfNeeded(force: Bool = false, now: Date = Date()) {

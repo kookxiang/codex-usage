@@ -113,6 +113,28 @@ final class ResetForecastTests: XCTestCase {
         json["updated_at"] = stamp(now.addingTimeInterval(301))
         XCTAssertThrowsError(try parse(json))
     }
+    func testPreviousLandingRecordedAfterNextAnnouncementKeepsNewCard() throws {
+        let end = now.addingTimeInterval(86400)
+        var row = signal("global", id: "next")
+        row["window"] = ["target_kind": "deadline", "target_at": stamp(end.addingTimeInterval(-1))]
+        row["score"] = ["value": 93]
+        var json = root()
+        json["official_signal"] = row
+        json["last_reset_at"] = stamp(now)
+        var landing: [String: Any] = ["at": stamp(now), "types": ["global"], "member_ids": ["previous"]]
+        json["reset_outlook"] = ["display_signal": row, "last_opportunity": landing]
+        let forecast = try parse(json)
+        let card = try XCTUnwrap(forecast.cardSignals(at: now).first)
+        XCTAssertEqual(card.id, "next")
+        XCTAssertEqual(UsageFormat.resetTime(card, now: now), "预计 " + UsageFormat.localDate(end) + " 前")
+        XCTAssertEqual(forecast.notificationSignals(at: now).map(\.id), ["next"])
+        XCTAssertEqual(forecast.nextDirectReset(after: now, before: end), end.addingTimeInterval(-1))
+        landing["member_ids"] = ["next"]
+        json["reset_outlook"] = ["display_signal": row, "last_opportunity": landing]
+        let completed = try parse(json)
+        XCTAssertTrue(completed.cardSignals(at: now).isEmpty)
+        XCTAssertTrue(completed.notificationSignals(at: now).isEmpty)
+    }
     func testAnnouncedTimeAndScoreBelongToTheirSignal() throws {
         let target = now.addingTimeInterval(2400)
         let end = target.addingTimeInterval(3600)
