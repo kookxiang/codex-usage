@@ -51,7 +51,9 @@ final class SessionMonitor {
     func stop() { if let stream { FSEventStreamStop(stream); FSEventStreamInvalidate(stream); FSEventStreamRelease(stream) }; stream = nil }
     func discover(rebuild: Bool = false) {
         if rebuild { cursors = [:] }
-        let cutoff = Date().addingTimeInterval(-31 * 86400)
+        // Keep normal discovery incremental. Only an explicit rebuild replays older archives.
+        let scanDays = rebuild ? TokenStatistics.dayCount + 1 : 31
+        let cutoff = Date().addingTimeInterval(-TimeInterval(scanDays) * 86400)
         for root in ["sessions", "archived_sessions"] {
             let url = home.appendingPathComponent(root)
             guard let files = FileManager.default.enumerator(at: url, includingPropertiesForKeys: [.contentModificationDateKey, .isRegularFileKey], options: [.skipsHiddenFiles]) else { continue }
@@ -133,7 +135,7 @@ final class SessionMonitor {
         } catch { warning = "部分会话暂时无法读取"; return false }
     }
     func prune() {
-        let cutoff = Date().addingTimeInterval(-35 * 86400)
+        let cutoff = Date().addingTimeInterval(-TokenStatistics.retention)
         cursors = cursors.filter { $0.value.modified >= cutoff }
     }
 }

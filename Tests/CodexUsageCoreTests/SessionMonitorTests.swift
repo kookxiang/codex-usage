@@ -41,14 +41,50 @@ final class SessionMonitorTests: XCTestCase {
         queue.sync { monitor.stop() }
     }
 
-    private func scan(_ monitor: SessionMonitor, on queue: DispatchQueue) {
+    private func scan(_ monitor: SessionMonitor, on queue: DispatchQueue, rebuild: Bool = false) {
         let done = expectation(description: "scan finishes")
         queue.async {
             monitor.onChange = { if !monitor.isScanning { done.fulfill() } }
-            monitor.discover()
+            monitor.discover(rebuild: rebuild)
             if !monitor.isScanning { done.fulfill() }
         }
         wait(for: [done], timeout: 8)
+    }
+
+    func testOldArchivesAreOnlyReplayedOnRebuildAndPersistAfterCompaction() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let archive = root.appendingPathComponent("archived_sessions")
+        try FileManager.default.createDirectory(at: archive, withIntermediateDirectories: true)
+        let file = archive.appendingPathComponent("older.jsonl")
+        let date = Date(timeIntervalSinceNow: -120 * 86400)
+        let data = """
+        {"type":"session_meta","payload":{"id":"older"}}
+        {"type":"turn_context","payload":{"model":"m"}}
+        {"timestamp":"\(ISO8601DateFormatter().string(from: date))","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":1000000}}}}
+
+        """
+        try Data(data.utf8).write(to: file)
+        try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: file.path)
+        let directory = root.appendingPathComponent("cache")
+        let queue = DispatchQueue(label: "SessionMonitorTests.backfill")
+        let store = MetadataStore(directory: directory)
+        scan(SessionMonitor(home: root, store: store, queue: queue), on: queue)
+        XCTAssertTrue(store.records.isEmpty)
+        scan(SessionMonitor(home: root, store: store, queue: queue), on: queue, rebuild: true)
+        XCTAssertEqual(store.records.count, 1)
+        scan(SessionMonitor(home: root, store: store, queue: queue), on: queue, rebuild: true)
+        store.compact()
+        let reloaded = MetadataStore(directory: directory)
+        XCTAssertEqual(reloaded.records.count, 1)
+        let days = TokenStatistics.days(records: reloaded.records)
+        let prices = PricingCatalog(downloadedAt: Date(), models: ["m": ModelPrice(input: 2, output: 1)])
+        let activity = TokenActivity(localDays: days, showCost: true, pricing: prices)
+        XCTAssertEqual(activity.total?.magnitude, 2)
+        let restarted = SessionMonitor(home: root, store: reloaded, queue: queue)
+        queue.sync {
+            restarted.discover()
+            XCTAssertFalse(restarted.isScanning)
+        }
     }
 
     func testRestartSkipsUnchangedFilesWithoutWritingCacheOrPublishing() throws {

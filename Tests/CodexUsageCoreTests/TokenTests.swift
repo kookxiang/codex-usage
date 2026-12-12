@@ -43,8 +43,9 @@ final class TokenTests: XCTestCase {
         let now = MetadataParser.date("2026-11-03T12:00:00Z")!
         let records = [TokenRecord(id: "a", sessionId: "s", accountId: "a", date: MetadataParser.date("2026-11-01T08:30:00Z")!, model: "m", counts: TokenCounts(["total_tokens": 3])), TokenRecord(id: "b", sessionId: "s", accountId: "a", date: MetadataParser.date("2026-11-01T09:30:00Z")!, model: "m", counts: TokenCounts(["total_tokens": 5]))]
         let days = TokenStatistics.days(records: records, now: now, calendar: cal)
-        XCTAssertEqual(days.count, 30); XCTAssertEqual(Set(days.map(\.date)).count, 30)
-        XCTAssertEqual(days.first { cal.component(.day, from: $0.date) == 1 }?.counts.total, 8)
+        XCTAssertEqual(days.count, 180); XCTAssertEqual(Set(days.map(\.date)).count, 180)
+        let fallbackDay = MetadataParser.date("2026-11-01T07:00:00Z")!
+        XCTAssertEqual(days.first { $0.date == fallbackDay }?.counts.total, 8)
         XCTAssertEqual(days.reduce(0) { $0 + $1.counts.total }, 8)
     }
     func testCachedAndReasoningTokensAreSubsetsNotAddedToTotal() {
@@ -82,8 +83,8 @@ final class TokenActivityTests: XCTestCase {
 
     func testOnlyReportedDaysInRangeCountOnce() {
         let activity = TokenActivity(serverDays: samples, today: MetadataParser.date("2026-01-05T08:30:00Z")!, timeZone: utc)
-        XCTAssertEqual(Array(activity.values.suffix(5)), [1, nil, 0, 3, 16])
-        XCTAssertEqual(activity.total, 20)
+        XCTAssertEqual(Array(activity.values.suffix(5)), [.tokens(1), nil, .tokens(0), .tokens(3), .tokens(16)])
+        XCTAssertEqual(activity.total, .tokens(20))
         XCTAssertEqual(Array(activity.levels.suffix(5)), [1, 0, 0, 2, 4])
         XCTAssertEqual(activity.amount(for: activity.dates[activity.dates.count - 4]), "暂无汇总")
         XCTAssertEqual(activity.amount(for: activity.dates[activity.dates.count - 3]), "0")
@@ -95,8 +96,46 @@ final class TokenActivityTests: XCTestCase {
                                      timeZone: TimeZone(identifier: "America/Los_Angeles")!)
         XCTAssertEqual(activity.dates.count, 180)
         XCTAssertEqual(Set(activity.dates).count, 180)
-        XCTAssertEqual(activity.values[169], 42)
+        XCTAssertEqual(activity.values[169], .tokens(42))
         XCTAssertEqual(activity.columns, 26)
         XCTAssertEqual(activity.date(at: CGPoint(x: 25, y: 6), pitch: 1), activity.dates.last)
+    }
+
+    func testCostHeatmapUsesLocalPricesAndMatchesTokenDates() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = utc
+        let now = MetadataParser.date("2026-01-05T08:30:00Z")!
+        var days = TokenStatistics.days(records: [], now: now, calendar: calendar)
+        let price = PricingCatalog(downloadedAt: now, models: ["m": ModelPrice(input: 1, output: 16)])
+        let input = TokenCounts(["input_tokens": 1_000_000])
+        let output = TokenCounts(["output_tokens": 1_000_000])
+        days[0].models = ["m": input]
+        days[176].models = ["codex-auto-review": input]
+        days[177].models = ["unknown": output]
+        days[179].models = ["m": output, "unknown": input]
+        let activity = TokenActivity(localDays: days, showCost: true, pricing: price, calendar: calendar)
+        let account = TokenActivity(serverDays: samples, today: now, timeZone: utc)
+        XCTAssertEqual(activity.dates, account.dates)
+        XCTAssertEqual(activity.columns, account.columns)
+        XCTAssertEqual(activity.leadingSlots, account.leadingSlots)
+        XCTAssertEqual(activity.levels.first, 1)
+        XCTAssertEqual(Array(activity.levels.suffix(4)), [0, 0, 0, 4])
+        XCTAssertEqual(activity.amount(for: days[176].date), UsageFormat.cost(CostEstimate(models: days[176].models, catalog: price)))
+        XCTAssertEqual(activity.amount(for: days[177].date), "未计价")
+        XCTAssertEqual(activity.amount(for: days[178].date), "无本机记录")
+        XCTAssertTrue(activity.amount(for: days[179].date).hasSuffix("+"))
+        guard case .cost(let sum) = activity.total else { return XCTFail("Missing estimate") }
+        XCTAssertEqual(sum.usd, 17)
+        XCTAssertTrue(sum.partial)
+    }
+
+    func testMissingLocalDataAndUnknownPricingAreNotZero() {
+        var days = TokenStatistics.days(records: [])
+        let empty = TokenActivity(localDays: days, showCost: true, pricing: nil)
+        XCTAssertEqual(empty.amount(for: nil), "无本机记录")
+        days[0].models = ["unknown": TokenCounts(["input_tokens": 300])]
+        let unknown = TokenActivity(localDays: days, showCost: true, pricing: nil)
+        XCTAssertEqual(unknown.amount(for: nil), "未计价")
+        XCTAssertTrue(unknown.levels.allSatisfy { $0 == 0 })
     }
 }

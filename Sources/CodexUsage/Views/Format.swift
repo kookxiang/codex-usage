@@ -2,6 +2,12 @@ import Foundation
 import CodexUsageCore
 
 enum UsageFormat {
+    static func cost(_ estimate: CostEstimate) -> String {
+        guard estimate.hasAmount else { return "未计价" }
+        let usd = NSDecimalNumber(decimal: estimate.usd).doubleValue.formatted(.number.precision(.fractionLength(2)))
+        return "US$ " + usd + (estimate.partial ? "+" : "")
+    }
+
     static func tokens(_ value: Int64) -> String {
         if value >= 100_000_000 { return String(format: "%.1f 亿", Double(value) / 100_000_000).replacingOccurrences(of: ".0 ", with: " ") }
         if value >= 10_000 { return String(format: value >= 1_000_000 ? "%.0f 万" : "%.1f 万", Double(value) / 10_000).replacingOccurrences(of: ".0 ", with: " ") }

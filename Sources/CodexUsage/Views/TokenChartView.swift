@@ -1,5 +1,4 @@
 import SwiftUI
-import Charts
 import CodexUsageCore
 
 struct TokenChartView: View {
@@ -9,9 +8,13 @@ struct TokenChartView: View {
     @AppStorage("showAPIEquivalentCost") private var showCost = false
 
     var body: some View {
-        let activity = showCost || serverDays.isEmpty ? nil : TokenActivity(
-            serverDays: serverDays, today: days.last?.date ?? .now)
-        TokenActivityView(days: days, pricing: pricing, activity: activity, showCost: $showCost)
+        let activity: TokenActivity
+        if showCost || serverDays.isEmpty {
+            activity = TokenActivity(localDays: days, showCost: showCost, pricing: pricing)
+        } else {
+            activity = TokenActivity(serverDays: serverDays, today: days.last?.date ?? .now)
+        }
+        return TokenActivityView(days: days, pricing: pricing, activity: activity, showCost: $showCost)
     }
 }
 
@@ -61,22 +64,14 @@ private struct UsageUnitPicker: View {
 
 private struct TokenActivityView: View {
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let days: [TokenDay]
     let pricing: PricingCatalog?
-    let activity: TokenActivity?
+    let activity: TokenActivity
     @Binding var showCost: Bool
     @State private var selected: Date?
     @State private var hovered: Date?
     @FocusState private var heatmapFocused: Bool
 
-    private var indigo: Color {
-        colorScheme == .dark ? Color(red: 0.62, green: 0.65, blue: 1) : Color(red: 0.32, green: 0.36, blue: 0.83)
-    }
-    private func amount(_ value: CostEstimate) -> String {
-        guard value.hasAmount else { return "未计价" }
-        return "US$ " + NSDecimalNumber(decimal: value.usd).doubleValue.formatted(.number.precision(.fractionLength(2))) + (value.partial ? "+" : "")
-    }
     private func sortedModels(_ models: [String: TokenCounts]) -> [(key: String, value: TokenCounts)] {
         models.sorted { lhs, rhs in
             if showCost {
@@ -91,39 +86,21 @@ private struct TokenActivityView: View {
         }
     }
     var body: some View {
-        let costs = showCost ? Dictionary(uniqueKeysWithValues: days.map {
-            ($0.date, CostEstimate(models: $0.models, catalog: pricing))
-        }) : [:]
         let focus = hovered ?? selected
-        let local = days.first { $0.date == focus }
-        let cost = focus.flatMap { costs[$0] } ?? costs.values.reduce(CostEstimate(models: [:], catalog: pricing), +)
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 UsageUnitPicker(showCost: $showCost).fixedSize()
-                if let activity {
-                    if let focus {
-                        Text(UsageFormat.day(focus)).font(.callout).foregroundStyle(.secondary)
-                    }
-                    Spacer(minLength: 0)
-                    Text(activity.amount(for: focus))
-                        .font(.system(size: 16, weight: .semibold, design: .rounded))
-                        .lineLimit(1).minimumScaleFactor(0.8)
-                        .help("仅统计有账户汇总的日期。" + (colorScheme == .dark ? "蓝色越亮，用量越高。" : "蓝色越深，用量越高。"))
-                } else {
-                    Text(local.map { UsageFormat.day($0.date) } ?? "近 30 天").font(.callout).foregroundStyle(.secondary)
-                    Spacer(minLength: 0)
-                    Text(showCost ? amount(cost) : UsageFormat.tokens(local?.counts.total ?? days.reduce(0) { $0 + $1.counts.total }))
-                        .font(.system(size: 16, weight: .semibold, design: .rounded))
-                        .lineLimit(1).minimumScaleFactor(0.7)
-                        .help(showCost && cost.partial ? "部分模型未计价，金额仅包含可计价的用量" : "本机用量")
+                if let focus {
+                    Text(UsageFormat.day(focus)).font(.callout).foregroundStyle(.secondary)
                 }
+                Spacer(minLength: 0)
+                Text(activity.amount(for: focus))
+                    .font(.system(size: 16, weight: .semibold, design: .rounded))
+                    .lineLimit(1).minimumScaleFactor(0.7)
+                    .help(activity.explanation)
             }
-            if let activity {
-                heatmap(activity)
-            } else {
-                dailyChart(days, costs: costs)
-            }
-            if let selected, let local = days.first(where: { $0.date == selected }) {
+            heatmap(activity)
+            if let selected, let local = days.first(where: { $0.date == selected }), !local.models.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
                         Text(hovered != nil && hovered != selected ? "\(UsageFormat.day(selected)) · 本机模型" : "本机模型").font(.caption).foregroundStyle(.secondary)
@@ -137,18 +114,17 @@ private struct TokenActivityView: View {
                         HStack {
                             Text(model).lineLimit(1)
                             Spacer()
-                            Text(showCost ? amount(CostEstimate(models: [model: counts], catalog: pricing)) : UsageFormat.tokens(counts.total))
+                            Text(showCost ? UsageFormat.cost(CostEstimate(models: [model: counts], catalog: pricing)) : UsageFormat.tokens(counts.total))
                                 .foregroundStyle(.secondary)
                         }
                         .help("输入 \(counts.input) · 缓存输入 \(counts.cachedInput) · 输出 \(counts.output) · 推理输出 \(counts.reasoningOutput)")
                     }
-                    if local.models.isEmpty { Text("该日没有本机模型记录").foregroundStyle(.secondary) }
                 }.font(.body).padding(.top, 4)
             }
         }
-        .onChange(of: activity?.dates.first) {
+        .onChange(of: activity.dates.first) {
             hovered = nil
-            if let selected, !(activity?.dates.contains(selected) ?? days.contains { $0.date == selected }) { self.selected = nil }
+            if let selected, !activity.dates.contains(selected) { self.selected = nil }
         }
     }
 
@@ -166,7 +142,7 @@ private struct TokenActivityView: View {
         .onKeyPress(.downArrow) { moveHeatmap(1, activity); return .handled }
         .onKeyPress(.escape) { selected = nil; hovered = nil; return .handled }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(activity.period(for: nil)) Token 用量")
+        .accessibilityLabel(showCost ? "本机 API 估算（美元）" : "Token 用量")
         .accessibilityValue(activity.period(for: hovered ?? selected) + "，" + activity.amount(for: hovered ?? selected))
         .accessibilityHint("左右切换周，上下切换日期，Escape 取消选择")
         .accessibilityAdjustableAction { direction in
@@ -174,14 +150,25 @@ private struct TokenActivityView: View {
         }
     }
 
+    private var heatmapPalette: [Color] {
+        let dark = colorScheme == .dark
+        let empty = dark ? Color.white.opacity(0.09) : Color.black.opacity(0.08)
+        if showCost {
+            return dark
+                ? [empty, Color(red: 0.21, green: 0.18, blue: 0.43), Color(red: 0.32, green: 0.27, blue: 0.66),
+                   Color(red: 0.50, green: 0.43, blue: 0.95), Color(red: 0.74, green: 0.69, blue: 1)]
+                : [empty, Color(red: 0.87, green: 0.84, blue: 1), Color(red: 0.70, green: 0.64, blue: 1),
+                   Color(red: 0.51, green: 0.42, blue: 0.93), Color(red: 0.32, green: 0.23, blue: 0.72)]
+        }
+        return dark
+            ? [empty, Color(red: 0.01, green: 0.22, blue: 0.41), Color(red: 0, green: 0.32, blue: 0.59),
+               Color(red: 0, green: 0.55, blue: 1), Color(red: 0.40, green: 0.73, blue: 1)]
+            : [empty, Color(red: 0.77, green: 0.89, blue: 1), Color(red: 0.48, green: 0.75, blue: 1),
+               Color(red: 0.13, green: 0.53, blue: 0.95), Color(red: 0.02, green: 0.29, blue: 0.65)]
+    }
+
     private func heatmapGrid(_ activity: TokenActivity) -> some View {
-        let palette: [Color] = colorScheme == .dark
-            ? [Color.white.opacity(0.09), Color(red: 0.01, green: 0.22, blue: 0.41),
-               Color(red: 0, green: 0.32, blue: 0.59), Color(red: 0, green: 0.55, blue: 1),
-               Color(red: 0.40, green: 0.73, blue: 1)]
-            : [Color.black.opacity(0.08), Color(red: 0.77, green: 0.89, blue: 1),
-               Color(red: 0.48, green: 0.75, blue: 1), Color(red: 0.13, green: 0.53, blue: 0.95),
-               Color(red: 0.02, green: 0.29, blue: 0.65)]
+        let palette = heatmapPalette
         let focusIndex = activity.dates.firstIndex { $0 == (hovered ?? selected) }
         return GeometryReader { geometry in
             let pitch = geometry.size.width / CGFloat(activity.columns)
@@ -238,92 +225,87 @@ private struct TokenActivityView: View {
         hovered = nil
         selected = activity.dates[max(0, min(last, index + delta))]
     }
-
-    private func dailyChart(_ displayed: [TokenDay], costs: [Date: CostEstimate]) -> some View {
-        func barValue(_ day: TokenDay) -> Double {
-            showCost ? NSDecimalNumber(decimal: costs[day.date]?.usd ?? 0).doubleValue : Double(day.counts.total)
-        }
-        let ticks = displayed.indices.compactMap { index -> Date? in
-            guard index % 7 == 4 else { return nil }
-            return Calendar.current.date(byAdding: .hour, value: 12, to: displayed[index].date)
-        }
-        return Chart(displayed) { day in
-            BarMark(x: .value("日期", day.date, unit: .day), y: .value(showCost ? "美元" : "Token", barValue(day)), width: .ratio(0.7))
-                .cornerRadius(2.5)
-                .foregroundStyle(indigo.gradient.opacity((hovered ?? selected).map { $0 == day.date ? 1 : 0.36 } ?? 0.9))
-                .accessibilityLabel("\(UsageFormat.day(day.date))，\(showCost ? costs[day.date].map(amount) ?? "未计价" : UsageFormat.tokens(day.counts.total) + " Token")")
-        }
-        .chartXScale(domain: (days.first?.date ?? Date())...(Calendar.current.date(byAdding: .day, value: 1, to: days.last?.date ?? Date()) ?? Date()))
-        .chartYScale(domain: 0...max(1, displayed.map(barValue).max() ?? 1))
-        .chartYAxis(.hidden)
-        .chartXAxis {
-            AxisMarks(values: ticks) { value in
-                AxisValueLabel(centered: false) {
-                    if let date = value.as(Date.self) {
-                        Text(date.formatted(.dateTime.month(.defaultDigits).day().locale(Locale(identifier: "en_US"))))
-                    }
-                }
-            }
-        }
-        .chartOverlay { proxy in
-            GeometryReader { geometry in
-                Rectangle().fill(.clear).contentShape(Rectangle())
-                    .onContinuousHover { phase in
-                        switch phase {
-                        case .active(let location): hovered = date(at: location.x, proxy: proxy, geometry: geometry)
-                        case .ended: hovered = nil
-                        }
-                    }
-                    .onTapGesture { point in
-                        guard let day = date(at: point.x, proxy: proxy, geometry: geometry) else { return }
-                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
-                            selected = selected == day ? nil : day
-                        }
-                    }
-            }
-        }
-        .frame(height: 73)
-        .focusable()
-        .focusEffectDisabled()
-        .onKeyPress(.leftArrow) { move(-1); return .handled }
-        .onKeyPress(.rightArrow) { move(1); return .handled }
-        .onKeyPress(.escape) { selected = nil; hovered = nil; return .handled }
-        .accessibilityHint("左右方向键选择日期，Escape 取消选择")
-    }
-    private func date(at x: CGFloat, proxy: ChartProxy, geometry: GeometryProxy) -> Date? {
-        guard let frame = proxy.plotFrame else { return nil }
-        let rect = geometry[frame]; guard rect.minX...rect.maxX ~= x else { return nil }
-        guard let date: Date = proxy.value(atX: x - rect.minX) else { return nil }
-        let day = Calendar.current.startOfDay(for: date)
-        return days.contains { $0.date == day } ? day : nil
-    }
-    private func move(_ delta: Int) {
-        let index = selected.flatMap { date in days.firstIndex { $0.date == date } } ?? (days.count - 1)
-        guard !days.isEmpty else { return }
-        hovered = nil
-        selected = days[max(0, min(days.count - 1, index + delta))].date
-    }
 }
 
 struct TokenActivity {
-    static let dayCount = 180
+    enum Reading: Equatable {
+        case tokens(Int64)
+        case cost(CostEstimate)
+
+        var magnitude: Double {
+            switch self {
+            case .tokens(let count): return Double(count)
+            case .cost(let estimate): return NSDecimalNumber(decimal: estimate.usd).doubleValue
+            }
+        }
+        var text: String {
+            switch self {
+            case .tokens(let count): return UsageFormat.tokens(count)
+            case .cost(let estimate): return UsageFormat.cost(estimate)
+            }
+        }
+    }
+
     let leadingSlots: Int
     let columns: Int
     let dates: [Date]
-    let values: [Int64?]
+    let values: [Reading?]
     let levels: [Int]
-    let total: Int64?
+    let total: Reading?
     let months: [(month: Int, center: CGFloat)]
+    let explanation: String
+    private let missing: String
 
     init(serverDays: [ServerDay], today: Date, timeZone: TimeZone = .current) {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = timeZone
         let end = calendar.startOfDay(for: today)
-        let days = ((1 - Self.dayCount)...0).compactMap { calendar.date(byAdding: .day, value: $0, to: end) }
+        let days = ((1 - TokenStatistics.dayCount)...0).compactMap { calendar.date(byAdding: .day, value: $0, to: end) }
+        let lookup = Dictionary(serverDays.map { ($0.startDate, $0.tokens) }, uniquingKeysWith: { _, last in last })
+        let format = DateFormatter()
+        format.locale = Locale(identifier: "en_US_POSIX")
+        format.timeZone = timeZone
+        format.dateFormat = "yyyy-MM-dd"
+        let tokens = days.map { lookup[format.string(from: $0)] }
+        self.init(dates: days, tokens: tokens, calendar: calendar, local: false)
+    }
+
+    init(localDays: [TokenDay], showCost: Bool, pricing: PricingCatalog?, calendar: Calendar = .current) {
+        let dates = localDays.map(\.date)
+        if showCost {
+            let estimates = localDays.map { day in
+                day.models.isEmpty ? nil : CostEstimate(models: day.models, catalog: pricing)
+            }
+            let sum = estimates.compactMap { $0 }.reduce(nil as CostEstimate?) { total, day in
+                total.map { $0 + day } ?? day
+            }
+            self.init(dates: dates, values: estimates.map { $0.map(Reading.cost) }, total: sum.map(Reading.cost),
+                      calendar: calendar, missing: "无本机记录",
+                      explanation: "按本机模型用量估算美元金额。+ 表示部分模型未计价。")
+        } else {
+            let tokens = localDays.map { $0.models.isEmpty ? nil : $0.counts.total }
+            self.init(dates: dates, tokens: tokens, calendar: calendar, local: true)
+        }
+    }
+
+    private init(dates: [Date], tokens: [Int64?], calendar: Calendar, local: Bool) {
+        let known = tokens.compactMap { $0 }
+        self.init(dates: dates, values: tokens.map { $0.map(Reading.tokens) },
+                  total: known.isEmpty ? nil : .tokens(known.reduce(0, +)), calendar: calendar,
+                  missing: local ? "无本机记录" : "暂无汇总",
+                  explanation: local ? "仅统计本机用量。" : "仅统计有账户汇总的日期。")
+    }
+
+    private init(dates days: [Date], values: [Reading?], total: Reading?, calendar: Calendar,
+                 missing: String, explanation: String) {
+        self.values = values
+        self.total = total
+        self.missing = missing
+        self.explanation = explanation
         dates = days
         // Leave empty slots before the first date so every column starts on Monday.
-        let offset = (calendar.component(.weekday, from: days.first ?? end) + 5) % 7
-        let weekCount = (offset + days.count + 6) / 7
+        let offset = days.first.map { (calendar.component(.weekday, from: $0) + 5) % 7 } ?? 0
+        let weekCount = max(1, (offset + days.count + 6) / 7)
         leadingSlots = offset
         columns = weekCount
 
@@ -334,18 +316,11 @@ struct TokenActivity {
             return (month, CGFloat(2 * offset + first + last + 1) / CGFloat(2 * weekCount * 7))
         }.sorted { $0.1 < $1.1 }
 
-        let lookup = Dictionary(serverDays.map { ($0.startDate, $0.tokens) }, uniquingKeysWith: { _, last in last })
-        let format = DateFormatter()
-        format.locale = Locale(identifier: "en_US_POSIX")
-        format.timeZone = timeZone
-        format.dateFormat = "yyyy-MM-dd"
-        values = days.map { lookup[format.string(from: $0)] }
-        let known = values.compactMap { $0 }
-        total = known.isEmpty ? nil : known.reduce(0, +)
-        let peak = Double(known.max() ?? 0)
-        levels = values.map { value in
-            guard let value, value > 0, peak > 0 else { return 0 }
-            return Int(ceil(sqrt(Double(value) / peak) * 4))
+        let magnitudes = values.map { $0?.magnitude ?? 0 }
+        let peak = magnitudes.max() ?? 0
+        levels = magnitudes.map { value in
+            guard value > 0, peak > 0 else { return 0 }
+            return Int(ceil(sqrt(value / peak) * 4))
         }
     }
 
@@ -363,16 +338,12 @@ struct TokenActivity {
     }
 
     func period(for date: Date?) -> String {
-        date.map(UsageFormat.day) ?? "近 \(Self.dayCount) 天"
+        date.map(UsageFormat.day) ?? "近 \(dates.count) 天"
     }
 
     func amount(for date: Date?) -> String {
-        let tokens: Int64?
-        if let date, let index = dates.firstIndex(of: date) {
-            tokens = values[index]
-        } else {
-            tokens = total
-        }
-        return tokens.map(UsageFormat.tokens) ?? "暂无汇总"
+        guard let date else { return total?.text ?? missing }
+        guard let index = dates.firstIndex(of: date) else { return missing }
+        return values[index]?.text ?? missing
     }
 }

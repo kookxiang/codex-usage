@@ -17,7 +17,7 @@ public final class MetadataStore {
         do { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) } catch { warning = "无法创建历史目录" }
         history = read("quota-history.jsonl", as: QuotaSnapshot.self)
         records = read("token-history.jsonl", as: TokenRecord.self)
-        let cutoff = Date().addingTimeInterval(-35 * 86400)
+        let cutoff = Date().addingTimeInterval(-TokenStatistics.retention)
         records = records.filter { $0.date >= cutoff }
         ids = Set(records.map(\.id))
         historyIDs = Set(history.map(historyKey))
@@ -39,7 +39,7 @@ public final class MetadataStore {
         append(q, to: "quota-history.jsonl")
     }
     public func record(_ r: TokenRecord) {
-        guard r.date >= Date().addingTimeInterval(-35 * 86400), ids.insert(r.id).inserted else { return }
+        guard r.date >= Date().addingTimeInterval(-TokenStatistics.retention), ids.insert(r.id).inserted else { return }
         records.append(r); append(r, to: "token-history.jsonl")
     }
     private func append<T: Encodable>(_ value: T, to name: String) {
@@ -74,7 +74,7 @@ public final class MetadataStore {
         records = []; ids = []; rewrite(records, name: "token-history.jsonl")
     }
     public func compact(now: Date = Date()) {
-        records = records.filter { $0.date >= now.addingTimeInterval(-35 * 86400) }
+        records = records.filter { $0.date >= now.addingTimeInterval(-TokenStatistics.retention) }
         ids = Set(records.map(\.id))
         var previous: [String: QuotaSnapshot] = [:]
         history = history.sorted { $0.effectiveDate < $1.effectiveDate }.filter { q in

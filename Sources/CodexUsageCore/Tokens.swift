@@ -83,10 +83,14 @@ public struct TokenDay: Identifiable {
     public var id: Date { date }
 }
 public enum TokenStatistics {
+    public static let dayCount = 180
+    // Keep a few extra days for time zone changes and delayed maintenance.
+    public static let retention: TimeInterval = TimeInterval(dayCount + 5) * 86400
+
     public static func days(records: [TokenRecord], now: Date = Date(), calendar: Calendar = .current) -> [TokenDay] {
         let today = calendar.startOfDay(for: now)
         let grouped = Dictionary(grouping: records) { calendar.startOfDay(for: $0.date) }
-        return (-29...0).compactMap { offset in
+        return ((1 - dayCount)...0).compactMap { offset in
             guard let date = calendar.date(byAdding: .day, value: offset, to: today) else { return nil }
             var counts = TokenCounts(), models: [String: TokenCounts] = [:]
             for record in grouped[date] ?? [] { counts = counts + record.counts; models[record.model] = (models[record.model] ?? TokenCounts()) + record.counts }
