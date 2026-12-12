@@ -60,11 +60,11 @@ import Sparkle
             root.softwareUpdates = SoftwareUpdates()
         }
 #endif
-        let host = NSHostingController(rootView: root)
-        // Let the host include the popover's safe area when the content resizes.
-        host.sizingOptions = [.preferredContentSize]
+        let host = PopoverHost(rootView: root)
+        host.popover = popover
+        host.sizingOptions = [.intrinsicContentSize]
         popover.contentViewController = host
-        popover.contentSize = host.preferredContentSize
+        popover.contentSize = host.view.intrinsicContentSize
         cancellable = model.$quotas.sink { [weak self] quotas in
             let quota = quotas.first
             self?.status.button?.title = " " + (quota?.remainingPercent.map { "\(Int($0.rounded()))%" } ?? "—%")
@@ -93,6 +93,26 @@ import Sparkle
         else { NSApp.activate(ignoringOtherApps: true); popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY); popover.contentViewController?.view.window?.makeKey() }
     }
     func applicationWillTerminate(_ notification: Notification) { model?.stop() }
+}
+
+@MainActor
+private final class PopoverHost: NSHostingController<ContentView> {
+    weak var popover: NSPopover?
+
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        guard let popover, let window = view.window else { return }
+        var size = view.intrinsicContentSize
+        // Older SDKs add the safe area outside contentSize even for full-size popovers.
+        // Use the fixed panel width to detect this while the height is animating.
+        if window.frame.width > popover.contentSize.width {
+            let insets = view.safeAreaInsets
+            size.width -= insets.left + insets.right
+            size.height -= insets.top + insets.bottom
+        }
+        guard size.width > 0, size.height > 0, size != popover.contentSize else { return }
+        popover.contentSize = size
+    }
 }
 
 @MainActor
