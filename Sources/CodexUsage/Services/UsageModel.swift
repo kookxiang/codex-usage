@@ -178,6 +178,9 @@ final class UsageCollector {
         let fallbackAccount = all.filter { $0.source == .session }.max(by: { $0.effectiveDate < $1.effectiveDate })?.accountId
         let quotas = (scoped.isEmpty ? all.filter { $0.accountId == fallbackAccount } : scoped).sorted { ($0.windowDuration ?? 0) > ($1.windowDuration ?? 0) }
         let records = store.records.filter { $0.accountId == account || (account == "server-unattributed" && $0.accountId == fallbackAccount) || $0.accountId == "local-unattributed" }
-        publish?(State(quotas: quotas, history: store.history.filter { q in quotas.contains { $0.isSameCycle(as: q) } }, days: TokenStatistics.days(records: records), serverDays: serverDays, pricing: pricing?.catalog, pricingError: pricing?.error, pricingRefreshing: pricing?.refreshing ?? false, pricingBundled: pricing?.usingBundled ?? false, resetForecast: resetForecast?.forecast, resetForecastError: resetForecast?.error, resets: resets, updated: updated, error: error ?? store.warning ?? monitor.warning, refreshing: refreshing, scanning: monitor.isScanning, account: account))
+        let forecast = resetForecast?.forecast?.matchingAccountReset(
+            quota: quotas.first { $0.limitId == "codex" && $0.accountId == account },
+            history: store.history, now: Date())
+        publish?(State(quotas: quotas, history: store.history.filter { q in quotas.contains { $0.isSameCycle(as: q) } }, days: TokenStatistics.days(records: records), serverDays: serverDays, pricing: pricing?.catalog, pricingError: pricing?.error, pricingRefreshing: pricing?.refreshing ?? false, pricingBundled: pricing?.usingBundled ?? false, resetForecast: forecast, resetForecastError: resetForecast?.error, resets: resets, updated: updated, error: error ?? store.warning ?? monitor.warning, refreshing: refreshing, scanning: monitor.isScanning, account: account))
     }
 }

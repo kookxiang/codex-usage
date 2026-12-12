@@ -20,6 +20,113 @@ final class ResetForecastTests: XCTestCase {
     private func parse(_ root: [String: Any]) throws -> ResetForecast {
         try ResetForecast.parse(JSONSerialization.data(withJSONObject: root), at: now)
     }
+    func testAccountResetUsesEarlyCycleBoundaryWithoutChangingPublicForecast() throws {
+        let start = now.addingTimeInterval(-50)
+        var row = signal("global")
+        row["score"] = ["value": 83]
+        row["window"] = ["target_kind": "deadline", "target_at": stamp(now.addingTimeInterval(-105))]
+        var json = root()
+        json["official_signal"] = row
+        json["reset_outlook"] = ["display_signal": row]
+        let feed = try parse(json)
+        let current = QuotaSnapshot(accountId: "a", windowDuration: 604800, remainingPercent: 98,
+                                    resetsAt: start.addingTimeInterval(604800), observedAt: now)
+        var previous = QuotaSnapshot(accountId: "a", windowDuration: 604800, remainingPercent: 13,
+                                     resetsAt: now.addingTimeInterval(400000), observedAt: start.addingTimeInterval(-16))
+        func resolved() -> ResetForecast {
+            feed.matchingAccountReset(quota: current, history: [previous, current], now: now)
+        }
+        let local = resolved()
+        let card = try XCTUnwrap(local.cardSignals(at: now).first)
+        XCTAssertEqual(card.accountResetAt, start)
+        XCTAssertEqual(card.status, "本账户已重置")
+        XCTAssertEqual(UsageFormat.resetTime(card, now: now), "新周期始于 " + UsageFormat.localDate(start))
+        XCTAssertTrue(local.notificationSignals(at: now).isEmpty)
+        XCTAssertEqual(feed.notificationSignals(at: now).count, 1)
+        XCTAssertNil(feed.signals.first?.accountResetAt)
+
+        previous.accountId = "b"
+        XCTAssertNil(resolved().signals.first?.accountResetAt)
+        previous.accountId = "a"
+        previous.window = "secondary"
+        XCTAssertNil(resolved().signals.first?.accountResetAt)
+        previous.window = "primary"
+        previous.resetsAt = start.addingTimeInterval(5)
+        XCTAssertNil(resolved().signals.first?.accountResetAt)
+    }
+
+    func testEarlyCycleDoesNotConfirmCardIssuanceOrLaterAnnouncements() throws {
+        let start = now.addingTimeInterval(-100)
+        let current = QuotaSnapshot(accountId: "a", windowDuration: 604800, remainingPercent: 100,
+                                    resetsAt: start.addingTimeInterval(604800), observedAt: now)
+        let previous = QuotaSnapshot(accountId: "a", windowDuration: 604800, remainingPercent: 0,
+                                     resetsAt: now.addingTimeInterval(400000), observedAt: start.addingTimeInterval(-100))
+        var row = signal("global")
+        row["score"] = ["value": 90]
+        row["window"] = ["target_kind": "deadline", "target_at": stamp(now.addingTimeInterval(600))]
+        func resolved(_ value: [String: Any]) throws -> ResetForecast {
+            var json = root()
+            json["reset_outlook"] = ["display_signal": value]
+            return try parse(json).matchingAccountReset(quota: current, history: [previous], now: now)
+        }
+        let local = try resolved(row)
+        XCTAssertEqual(local.signals.first?.accountResetAt, start)
+        XCTAssertNil(local.nextDirectReset(after: now, before: now.addingTimeInterval(7200)))
+        row["reset_type"] = "banked"
+        XCTAssertNil(try resolved(row).signals.first?.accountResetAt)
+        row["reset_type"] = "global"
+        row["post"] = ["id": "later", "at": stamp(now), "quote": "Another reset"]
+        XCTAssertNil(try resolved(row).signals.first?.accountResetAt)
+    }
+
+    func testDeadlineRotationStartsWithEarliestAndSkipsExpiredEvents() throws {
+        let end = now.addingTimeInterval(7200)
+        let expiry = now.addingTimeInterval(1500)
+        let target = now.addingTimeInterval(599)
+        let resets = ResetCredits(availableCount: 1, credits: [
+            ResetCredit(id: "card", status: "available", expiresAt: expiry)
+        ])
+        var row = signal("global")
+        row["window"] = ["target_kind": "deadline", "target_at": stamp(target)]
+        row["score"] = ["value": 93]
+        var json = root()
+        json["official_signal"] = row
+        json["reset_outlook"] = ["display_signal": row]
+        let forecast = try parse(json)
+        func deadlines(_ selection: QuotaDeadline?, at date: Date) -> QuotaDeadlines {
+            QuotaDeadlines(end: end, resets: resets, forecast: forecast, now: date, selection: selection)
+        }
+
+        let first = deadlines(nil, at: now)
+        XCTAssertEqual(first.current?.date, target)
+        XCTAssertTrue(try XCTUnwrap(first.current).label(now: now, clock: true).contains("前重置"))
+        let second = deadlines(first.next, at: now)
+        XCTAssertEqual(second.current?.kind, .credit)
+        XCTAssertEqual(second.current?.date, expiry)
+        let third = deadlines(second.next, at: now)
+        XCTAssertEqual(third.current?.kind, .cycle)
+        XCTAssertEqual(third.next, first.current)
+
+        XCTAssertEqual(deadlines(first.current, at: target).current?.kind, .credit)
+        let last = deadlines(second.current, at: expiry)
+        XCTAssertEqual(last.current?.kind, .cycle)
+        XCTAssertNil(last.next)
+    }
+
+    func testNoDeadlineOrOnlyCycleWhenNoEligibleAlternatives() {
+        let end = now.addingTimeInterval(3600)
+        let resets = ResetCredits(availableCount: 1, credits: [
+            ResetCredit(id: "card", status: "available", expiresAt: end)
+        ])
+        let unknown = QuotaDeadlines(end: nil, resets: resets, forecast: nil, now: now, selection: nil)
+        XCTAssertNil(unknown.current)
+        XCTAssertNil(unknown.next)
+        let only = QuotaDeadlines(end: end, resets: resets, forecast: nil, now: now, selection: nil)
+        XCTAssertEqual(only.current?.date, end)
+        XCTAssertNil(only.next)
+        XCTAssertEqual(only.current?.label(now: end, clock: false), "已到期，等待同步")
+    }
+
     func testBankedHintNeverBecomesDirectResetOrStandaloneBankedProbability() throws {
         let forecast = try parse(root())
         XCTAssertEqual(forecast.signals.first?.kind.title, "发放重置卡")

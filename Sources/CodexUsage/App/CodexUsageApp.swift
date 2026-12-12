@@ -34,7 +34,7 @@ import Sparkle
             center.delegate = self
             let notifier = ResetSignalNotifier()
             forecastSubscription = model.$resetForecast
-                .removeDuplicates { $0?.checkedAt == $1?.checkedAt }
+                .removeDuplicates()
                 .sink { forecast in
                     Task { await notifier.update(forecast) }
                 }

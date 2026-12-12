@@ -10,6 +10,7 @@ private struct ContentHeight: PreferenceKey {
 }
 struct ContentView: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var model: UsageModel
     var maxHeight: CGFloat
     var resize: (CGFloat) -> Void
@@ -17,76 +18,55 @@ struct ContentView: View {
     var softwareUpdates: SoftwareUpdates?
 #endif
     @State private var contentHeight: CGFloat = 430
-    @State private var expanded = false
     @State private var showingStatus = false
     var body: some View {
         TimelineView(.periodic(from: .now, by: 60)) { context in
             VStack(spacing: 0) {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 18) {
-                        Text("Codex 额度").font(.system(size: 18, weight: .bold)).padding(.bottom, 1)
+                    VStack(alignment: .leading, spacing: 13) {
                         QuotaView(quotas: model.quotas, history: model.history, resets: model.resets, forecast: model.resetForecast, now: context.date)
                         TokenChartView(days: model.days, serverDays: model.serverDays, pricing: model.pricing)
-                        if model.resets?.availableCount != 0 {
-                            resetSection(now: context.date)
-                        }
-                        if let signals = model.resetForecast?.cardSignals(at: context.date), !signals.isEmpty {
-                            ResetForecastView(signals: signals, now: context.date)
-                        }
-                    }.padding(18)
-                        .background(GeometryReader { g in Color.clear.preference(key: ContentHeight.self, value: g.size.height) })
+                            .padding(.top, 5)
+                        ResetList(resets: model.resets, signals: model.resetForecast?.cardSignals(at: context.date) ?? [], now: context.date)
+                    }
+                    .padding(.horizontal, 18).padding(.top, 16).padding(.bottom, 12)
+                    .background(GeometryReader { g in Color.clear.preference(key: ContentHeight.self, value: g.size.height) })
                 }
                 .scrollIndicators(.hidden)
-                .frame(height: min(contentHeight, maxHeight - 43))
+                .frame(height: min(contentHeight, maxHeight - 41))
                 Divider().opacity(0.5)
-                footer(now: context.date).frame(height: 42)
+                footer(now: context.date).frame(height: 40)
             }
             .frame(width: 360)
+            .background {
+                ZStack {
+                    (colorScheme == .dark
+                     ? Color(red: 0.09, green: 0.105, blue: 0.14)
+                     : Color(red: 0.985, green: 0.99, blue: 1)).opacity(0.94)
+                    RadialGradient(colors: [.mint.opacity(colorScheme == .dark ? 0.12 : 0.10), .clear],
+                                   center: .topLeading, startRadius: 0, endRadius: 245)
+                }
+            }
             .tint(.primary)
             .monospacedDigit()
             .onPreferenceChange(ContentHeight.self) { value in
-                guard abs(contentHeight - value) > 0.5 else { return }; contentHeight = value; resize(min(value + 43, maxHeight))
+                guard abs(contentHeight - value) > 0.5 else { return }; contentHeight = value; resize(min(value + 41, maxHeight))
             }
         }
-    }
-    private func resetSection(now: Date) -> some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Button {
-                withAnimation(.easeInOut(duration: 0.18)) { expanded.toggle() }
-            } label: {
-                HStack {
-                    Text("重置卡").foregroundStyle(.primary).fontWeight(.semibold)
-                    Spacer()
-                    Text(model.resets.map { "\($0.availableCount) 张" } ?? "— 张").foregroundStyle(.secondary)
-                    Image(systemName: expanded ? "chevron.up" : "chevron.down").font(.system(size: 11)).foregroundStyle(.secondary)
-                }.font(.system(size: 16)).contentShape(Rectangle())
-            }.buttonStyle(.plain).accessibilityLabel(expanded ? "收起重置卡，保留临期卡或最近到期的一张" : "展开全部重置卡")
-            if let resets = model.resets {
-                VStack(spacing: 9) {
-                    ForEach(resets.visible(expanded: expanded, now: now)) { credit in
-                        HStack(alignment: .firstTextBaseline) {
-                            Text(UsageFormat.countdown(credit.expiresAt, now: now)).fontWeight(.medium)
-                                .foregroundStyle(credit.expiresAt.map { $0.timeIntervalSince(now) < 86400 } == true ? expiringCreditColor : .primary)
-                            Spacer(minLength: 6)
-                            Text(credit.expiresAt.map(UsageFormat.localDate) ?? "日期未知").foregroundStyle(.secondary)
-                        }.font(.system(size: 12.5)).lineLimit(1).minimumScaleFactor(0.8)
-                    }
-                    if resets.credits == nil { Text("仅返回数量，过期详情暂不可用").font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading) }
-                    else if expanded && (resets.credits?.count ?? 0) < resets.availableCount {
-                        Text("另有 \(resets.availableCount - (resets.credits?.count ?? 0)) 张未提供详情").font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                }
-            }
-        }
-    }
-    private var expiringCreditColor: Color {
-        colorScheme == .dark ? Color(red: 1, green: 0.81, blue: 0.66) : Color(red: 0.64, green: 0.29, blue: 0.04)
     }
     private func footer(now: Date) -> some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 6) {
             Button { showingStatus.toggle() } label: {
-                Text(status(now: now)).lineLimit(1).font(.system(size: 11)).foregroundStyle(.secondary)
-            }.buttonStyle(.plain).popover(isPresented: $showingStatus) {
+                HStack(spacing: 6) {
+                    Circle().fill(statusColor(now: now)).frame(width: 7, height: 7)
+                    Text(status(now: now)).lineLimit(1)
+                    Image(systemName: "info.circle")
+                }
+                .font(.callout)
+                .frame(minHeight: 28).contentShape(Rectangle())
+            }
+            .help("查看同步状态、价格和更新")
+            .popover(isPresented: $showingStatus) {
                 UsageStatusPopover(model: model, now: now, onRescan: {
                     model.rebuild()
                     showingStatus = false
@@ -104,18 +84,26 @@ struct ContentView: View {
             if let softwareUpdates { PendingUpdateButton(updates: softwareUpdates) }
 #endif
             Button { model.refresh() } label: {
-                Image(systemName: "arrow.clockwise").font(.system(size: 16)).symbolEffect(.pulse, options: .repeating, isActive: model.refreshing)
-            }.disabled(model.refreshing).help("刷新额度（⌘R）").keyboardShortcut("r", modifiers: .command)
-            Button { NSApp.terminate(nil) } label: { Image(systemName: "power").font(.system(size: 16)) }
-                .help("退出 Codex Usage（⌘Q）").keyboardShortcut("q", modifiers: .command)
+                Image(systemName: "arrow.clockwise").frame(width: 28, height: 28).contentShape(Rectangle())
+                    .symbolEffect(.pulse, options: .repeating, isActive: model.refreshing && !reduceMotion)
+            }.disabled(model.refreshing).accessibilityLabel("刷新额度").help("刷新额度（⌘R）").keyboardShortcut("r", modifiers: .command)
+            Button { NSApp.terminate(nil) } label: { Image(systemName: "power").frame(width: 28, height: 28).contentShape(Rectangle()) }
+                .accessibilityLabel("退出 Codex Usage").help("退出 Codex Usage（⌘Q）").keyboardShortcut("q", modifiers: .command)
         }.buttonStyle(.plain).foregroundStyle(.secondary).padding(.horizontal, 18)
     }
+    private func statusColor(now: Date) -> Color {
+        if model.refreshing { return .secondary }
+        if model.error != nil { return .red }
+        guard let updated = model.updated else { return .secondary }
+        return now.timeIntervalSince(updated) > 600 ? .orange : .green
+    }
     private func status(now: Date) -> String {
+        if model.refreshing { return "正在同步额度…" }
         let time = model.updated?.formatted(.dateTime.hour().minute()) ?? "—"
-        let source = model.quotas.first?.source == .session ? "Codex 会话" : "app-server"
-        if model.error != nil { return "\(time) · 同步失败 ⓘ" }
-        if let updated = model.updated, now.timeIntervalSince(updated) > 600 { return "\(time) · 数据陈旧 ⓘ" }
-        return "更新于 \(time) · \(source)"
+        if model.error != nil { return "\(time) · 同步失败" }
+        if let updated = model.updated, now.timeIntervalSince(updated) > 600 { return "\(time) · 数据陈旧" }
+        if model.updated == nil { return "等待首次同步" }
+        return "更新于 \(time)"
     }
 }
 
@@ -191,7 +179,9 @@ private struct UsageStatusPopover<UpdateControls: View>: View {
     private var syncStatus: String {
         if model.refreshing { return "正在同步额度…" }
         guard let updated = model.updated else { return "等待首次同步" }
-        return now.timeIntervalSince(updated) > 600 ? "额度数据待刷新" : "额度同步正常"
+        if now.timeIntervalSince(updated) > 600 { return "额度数据待刷新" }
+        let source = model.quotas.first?.source == .session ? "Codex 会话" : "app-server"
+        return "额度同步正常 · " + source
     }
 }
 
@@ -236,17 +226,173 @@ private struct SoftwareUpdateControls: View {
 }
 #endif
 
-private struct ResetForecastView: View {
+private struct ResetList: View {
+    let resets: ResetCredits?
     let signals: [ResetSignal]
     let now: Date
+
     var body: some View {
-        VStack(spacing: 7) {
-            ForEach(signals) { signal in
-                if let url = signal.url {
-                    ResetMessageRow(signal: signal, url: url, now: now)
+        if resets?.availableCount != 0 || !signals.isEmpty {
+            VStack(spacing: 0) {
+                if resets?.availableCount != 0 {
+                    CreditRow(resets: resets, now: now)
+                }
+                ForEach(signals) { signal in
+                    if let url = signal.url {
+                        if resets?.availableCount != 0 || signal.id != signals.first?.id {
+                            Divider().padding(.leading, 50).padding(.trailing, 12)
+                        }
+                        ResetMessageRow(signal: signal, url: url, now: now)
+                    }
                 }
             }
+            .background(.primary.opacity(0.045))
+            .clipShape(RoundedRectangle(cornerRadius: 13))
         }
+    }
+}
+
+private struct CreditRow: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var expanded = false
+    @State private var hovering = false
+    let resets: ResetCredits?
+    let now: Date
+
+    var body: some View {
+        let canExpand = resets?.credits?.contains { $0.status == "available" } == true
+        let isOpen = expanded && canExpand
+        let visible = resets?.visible(expanded: isOpen, now: now) ?? []
+        let entries = visible.dropFirst(isOpen ? 0 : 1)
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) { expanded.toggle() }
+            } label: {
+                HStack(spacing: 10) {
+                    ResetIcon(symbol: "ticket.fill", color: .blue)
+                    Text("重置卡").font(.headline).fixedSize()
+                    if !isOpen, let first = visible.first {
+                        if let expiry = first.expiresAt {
+                            CreditExpiryLabel(expiry: expiry)
+                                .id(expiry)
+                                .font(.caption).foregroundStyle(creditColor(first))
+                                .transition(.opacity)
+                        } else {
+                            Text("到期时间未知").font(.caption).foregroundStyle(.secondary)
+                        }
+                    } else if !canExpand {
+                        Text(resets == nil ? "等待同步" : "到期详情暂不可用").font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
+                    Text(resets.map { "\($0.availableCount) 张" } ?? "—").font(.body.weight(.medium)).fixedSize()
+                    if canExpand {
+                        Image(systemName: "chevron.down")
+                            .font(.caption.weight(.semibold))
+                            .rotationEffect(.degrees(isOpen ? 180 : 0))
+                            .foregroundStyle(hovering ? Color.primary : .secondary)
+                            .frame(width: 12)
+                            .background(Circle().fill(.primary.opacity(hovering ? 0.09 : 0)).frame(width: 22, height: 22))
+                    }
+                }
+                .padding(.horizontal, 12).padding(.vertical, 10).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!canExpand)
+            .onHover { hovering = $0 }
+            .accessibilityHint(canExpand ? (isOpen ? "收起重置卡" : "展开全部重置卡") : "")
+
+            if !entries.isEmpty {
+                VStack(spacing: 0) {
+                    ForEach(entries) { credit in
+                        HStack(spacing: 10) {
+                            Circle().fill(creditColor(credit)).frame(width: 6, height: 6)
+                                .frame(width: 28)
+                                .accessibilityHidden(true)
+                            Text(credit.expiresAt.map(UsageFormat.localDate) ?? "日期未知")
+                                .fontWeight(.medium).foregroundStyle(creditColor(credit))
+                            Spacer(minLength: 2)
+                            Text(UsageFormat.countdown(credit.expiresAt, now: now)).foregroundStyle(.secondary)
+                        }
+                        .font(.callout).frame(height: 28)
+                        .accessibilityElement(children: .combine)
+                    }
+                }
+                .background(alignment: .leading) {
+                    Rectangle().fill(.primary.opacity(0.15)).frame(width: 1)
+                        .padding(.vertical, 14).frame(width: 28)
+                }
+                .padding(.horizontal, 12).padding(.bottom, 10)
+                .transition(.opacity)
+            }
+            if isOpen, let resets, visible.count < resets.availableCount {
+                Text("另有 \(resets.availableCount - visible.count) 张未提供详情")
+                    .font(.caption).foregroundStyle(.secondary).padding(.leading, 50).padding(.bottom, 9)
+            }
+        }
+        .lineLimit(1).minimumScaleFactor(0.85)
+    }
+
+    private func creditColor(_ credit: ResetCredit) -> Color {
+        guard let date = credit.expiresAt, date.timeIntervalSince(now) < 86400 else { return .secondary }
+        return colorScheme == .dark ? Color(red: 1, green: 0.78, blue: 0.55) : Color(red: 0.61, green: 0.28, blue: 0.04)
+    }
+}
+
+private struct CreditExpiryLabel: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var now = Date()
+    @State private var showsRemaining = false
+    let expiry: Date
+
+    var body: some View {
+        let absolute = UsageFormat.localDate(expiry) + " 到期"
+        let remaining = UsageFormat.countdown(expiry, now: now)
+        let relative = showsRemaining || expiry <= now
+        // Both faces participate in layout so the count and chevron stay put.
+        ZStack(alignment: .leading) {
+            Text(absolute).modifier(FlipFace(angle: relative ? -180 : 0))
+            Text(remaining).modifier(FlipFace(angle: relative ? 0 : 180))
+        }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.42), value: relative)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(absolute + "，" + remaining)
+        .help(absolute + " · " + remaining)
+        .task {
+            now = Date()
+            showsRemaining = false
+            while now < expiry {
+                do { try await Task.sleep(for: .seconds(5)) } catch { return }
+                now = Date()
+                showsRemaining.toggle()
+            }
+        }
+    }
+}
+
+private struct FlipFace: ViewModifier, Animatable {
+    var angle: Double
+    var animatableData: Double {
+        get { angle }
+        set { angle = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .rotation3DEffect(.degrees(angle), axis: (x: 1, y: 0, z: 0), perspective: 0.45)
+            .opacity(abs(angle) < 90 ? 1 : 0)
+    }
+}
+
+private struct ResetIcon: View {
+    let symbol: String
+    let color: Color
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: 14, weight: .medium)).foregroundStyle(color)
+            .frame(width: 28, height: 28)
+            .background(color.opacity(0.12), in: Circle())
+            .accessibilityHidden(true)
     }
 }
 
@@ -255,39 +401,47 @@ private struct ResetMessageRow: View {
     let url: URL
     let now: Date
     @State private var hovering = false
+
     var body: some View {
         Link(destination: url) {
-            HStack(spacing: 9) {
-                Image(systemName: signal.kind.symbol).font(.system(size: 16))
-                    .foregroundStyle(.secondary).frame(width: 20).accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(signal.kind.title).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.primary)
-                    Text(signal.status).font(.system(size: 10)).foregroundStyle(.secondary)
+            HStack(spacing: 10) {
+                if signal.accountResetAt != nil {
+                    ResetIcon(symbol: "checkmark", color: .green)
+                } else {
+                    ResetIcon(symbol: signal.kind.symbol, color: .purple)
                 }
-                Spacer(minLength: 2)
-                VStack(alignment: .trailing, spacing: 4) {
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        Text(signal.kind.title).font(.headline)
+                        Text(signal.status)
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                     Text(UsageFormat.resetTime(signal, now: now) ?? "时间待定")
-                    Text(signal.score.map { "概率 \($0.formatted())%" } ?? "概率未提供")
-                        .foregroundStyle(.secondary)
-                }.font(.system(size: 11)).fixedSize()
-                Image(systemName: "arrow.up.right").font(.system(size: 9, weight: .medium))
-                    .foregroundStyle(.tertiary).accessibilityHidden(true)
-            }.padding(.horizontal, 10).padding(.vertical, 10)
-                .frame(maxWidth: .infinity).contentShape(RoundedRectangle(cornerRadius: 8))
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+                if signal.accountResetAt == nil, let score = signal.score {
+                    Text("概率 \(score.formatted())%").font(.callout).fixedSize()
+                }
+                Image(systemName: "arrow.up.right").font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary).frame(width: 12).accessibilityHidden(true)
+            }
+            .lineLimit(1).minimumScaleFactor(0.85)
+            .padding(.horizontal, 12).padding(.vertical, 10).contentShape(Rectangle())
         }
-        .buttonStyle(ResetMessageStyle(hovering: hovering))
+        .buttonStyle(ResetRowStyle(hovering: hovering))
         .onHover { hovering = $0 }
-        .help("原文「" + signal.quote + "」\n概率取自该条消息的信号评分。")
+        .help("原文「" + signal.quote + "」\n" + (signal.accountResetAt == nil
+              ? "概率取自该条消息的信号评分。" : "根据本账户额度周期的提前变更推算。"))
         .accessibilityElement(children: .combine)
         .accessibilityHint("打开原始消息")
     }
 }
 
-private struct ResetMessageStyle: ButtonStyle {
+private struct ResetRowStyle: ButtonStyle {
     let hovering: Bool
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .background(.primary.opacity(configuration.isPressed ? 0.13 : hovering ? 0.085 : 0.045), in: RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.primary.opacity(hovering ? 0.12 : 0.055)))
+            .background(.primary.opacity(configuration.isPressed ? 0.10 : hovering ? 0.055 : 0))
     }
 }

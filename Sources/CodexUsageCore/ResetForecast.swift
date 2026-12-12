@@ -22,10 +22,14 @@ public struct ResetSignal: Codable, Identifiable, Equatable {
     public var score: Double?
     public var quote: String
     public var url: URL?
-    public var status: String { announced ? "已发布预告 · 待确认" : "有相关暗示 · 待确认" }
+    public fileprivate(set) var accountResetAt: Date?
+    public var status: String {
+        if accountResetAt != nil { return "本账户已重置" }
+        return announced ? "预告待确认" : "暗示待确认"
+    }
 }
 
-public struct ResetForecast: Codable {
+public struct ResetForecast: Codable, Equatable {
     public static let sourceURL = URL(string: "https://codex-reset.com/api/forecast")!
     public var updatedAt: Date
     public var checkedAt: Date
@@ -44,16 +48,57 @@ public struct ResetForecast: Codable {
     public func cardSignals(at now: Date) -> [ResetSignal] {
         activeSignals(at: now).filter { $0.url != nil && ($0.score ?? 0) > 60 }
     }
-    public func notificationSignals(at now: Date) -> [ResetSignal] {
+    // Resolve against this account only, without changing the shared feed or its on-disk cache.
+    public func matchingAccountReset(quota: QuotaSnapshot?, history: [QuotaSnapshot], now: Date) -> Self {
+        guard let quota, quota.limitId == "codex", let start = quota.cycleStart,
+              start <= now, let end = quota.resetsAt, now < end,
+              quota.remainingPercent != nil, quota.effectiveDate >= start.addingTimeInterval(-60) else { return self }
+        // A deadline can land early. A later scheduled event must not claim an earlier reset.
+        let eligible = allActiveSignals(at: now).filter { signal in
+            guard signal.kind == .direct, signal.postedAt <= start else { return false }
+            guard let target = signal.targetAt, signal.targetKind != "deadline" else { return true }
+            return target <= start.addingTimeInterval(60)
+        }
+        guard let match = eligible.min(by: { lhs, rhs in
+            let left = lhs.targetAt.map { abs($0.timeIntervalSince(start)) } ?? .infinity
+            let right = rhs.targetAt.map { abs($0.timeIntervalSince(start)) } ?? .infinity
+            return left == right ? lhs.postedAt > rhs.postedAt : left < right
+        }) else { return self }
+
+        // The prior cycle must still have had time left. A normal rollover is not an extra reset.
+        let prior = history.lazy.filter {
+            $0.id == quota.id && $0.windowDuration == quota.windowDuration &&
+            $0.effectiveDate < start && !$0.isSameCycle(as: quota) && $0.resetsAt != nil
+        }.max { $0.effectiveDate < $1.effectiveDate }
+        guard let previousEnd = prior?.resetsAt, previousEnd.timeIntervalSince(start) > 60 else { return self }
+
+        var result = self
+        if let index = result.signals.firstIndex(where: { $0.id == match.id }) {
+            result.signals[index].accountResetAt = start
+        }
+        if result.officialSignal?.id == match.id { result.officialSignal?.accountResetAt = start }
+        return result
+    }
+
+    private func allActiveSignals(at now: Date) -> [ResetSignal] {
         var candidates = activeSignals(at: now)
         if let official = activeOfficialSignal(at: now), !candidates.contains(where: { $0.id == official.id }) {
             candidates.append(official)
         }
-        return candidates.filter { ($0.score ?? 0) > 80 }
+        return candidates
+    }
+
+    public func notificationSignals(at now: Date) -> [ResetSignal] {
+        allActiveSignals(at: now).filter { $0.accountResetAt == nil && ($0.score ?? 0) > 80 }
     }
     public func nextDirectReset(after now: Date, before cycleEnd: Date) -> Date? {
-        cardSignals(at: now).filter { $0.kind == .direct }.compactMap(\.targetAt)
-            .filter { now < $0 && $0 < cycleEnd }.min()
+        nextDirectResetSignal(after: now, before: cycleEnd)?.targetAt
+    }
+    public func nextDirectResetSignal(after now: Date, before cycleEnd: Date) -> ResetSignal? {
+        cardSignals(at: now).filter {
+            guard $0.kind == .direct, $0.accountResetAt == nil, let target = $0.targetAt else { return false }
+            return now < target && target < cycleEnd
+        }.min { ($0.targetAt ?? .distantFuture) < ($1.targetAt ?? .distantFuture) }
     }
     public static func parse(_ data: Data, at now: Date = Date(), previous: ResetForecast? = nil) throws -> ResetForecast {
         guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],

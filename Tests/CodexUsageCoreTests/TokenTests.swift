@@ -1,5 +1,6 @@
 import XCTest
 @testable import CodexUsageCore
+@testable import CodexUsage
 
 final class TokenTests: XCTestCase {
     func row(_ total: Int, last: Int, date: String = "2026-11-06T14:00:00Z") -> [String: Any] {
@@ -49,5 +50,53 @@ final class TokenTests: XCTestCase {
     func testCachedAndReasoningTokensAreSubsetsNotAddedToTotal() {
         let counts = TokenCounts(["input_tokens": 100, "cached_input_tokens": 80, "output_tokens": 10, "reasoning_output_tokens": 5, "total_tokens": 110])
         XCTAssertEqual(counts.total, 110); XCTAssertEqual(counts.cachedInput, 80)
+    }
+}
+
+final class TokenActivityTests: XCTestCase {
+    private let utc = TimeZone(secondsFromGMT: 0)!
+    private let samples = [
+        ServerDay(startDate: "2025-07-09", tokens: 800),
+        ServerDay(startDate: "2026-01-01", tokens: 1),
+        ServerDay(startDate: "2026-01-03", tokens: 0),
+        ServerDay(startDate: "2026-01-04", tokens: 3),
+        ServerDay(startDate: "2026-01-05", tokens: 5),
+        ServerDay(startDate: "2026-01-05", tokens: 16),
+        ServerDay(startDate: "2026-01-06", tokens: 900)
+    ]
+
+    func testRolling180DaysAndPartialWeekHitTesting() {
+        let activity = TokenActivity(serverDays: samples, today: MetadataParser.date("2026-01-05T08:30:00Z")!, timeZone: utc)
+        XCTAssertEqual(activity.dates.count, 180)
+        XCTAssertEqual(activity.period(for: nil), "近 180 天")
+        XCTAssertEqual(activity.dates.first, MetadataParser.date("2025-07-10T00:00:00Z"))
+        XCTAssertEqual(activity.dates.last, MetadataParser.date("2026-01-05T00:00:00Z"))
+        XCTAssertEqual(activity.months.map(\.month), [7, 8, 9, 10, 11, 12, 1])
+        XCTAssertEqual(activity.columns, 27)
+        XCTAssertNil(activity.date(at: CGPoint(x: 1, y: 47), pitch: 16))
+        XCTAssertEqual(activity.date(at: CGPoint(x: 1, y: 48), pitch: 16), activity.dates.first)
+        XCTAssertEqual(activity.date(at: CGPoint(x: 431, y: 15), pitch: 16), activity.dates.last)
+        XCTAssertNil(activity.date(at: CGPoint(x: 431, y: 16), pitch: 16))
+        XCTAssertNil(activity.date(at: CGPoint(x: 0, y: 112), pitch: 16))
+    }
+
+    func testOnlyReportedDaysInRangeCountOnce() {
+        let activity = TokenActivity(serverDays: samples, today: MetadataParser.date("2026-01-05T08:30:00Z")!, timeZone: utc)
+        XCTAssertEqual(Array(activity.values.suffix(5)), [1, nil, 0, 3, 16])
+        XCTAssertEqual(activity.total, 20)
+        XCTAssertEqual(Array(activity.levels.suffix(5)), [1, 0, 0, 2, 4])
+        XCTAssertEqual(activity.amount(for: activity.dates[activity.dates.count - 4]), "暂无汇总")
+        XCTAssertEqual(activity.amount(for: activity.dates[activity.dates.count - 3]), "0")
+    }
+
+    func testLeapDayAndDSTInFullLocalWeek() {
+        let activity = TokenActivity(serverDays: [ServerDay(startDate: "2024-02-29", tokens: 42)],
+                                     today: MetadataParser.date("2024-03-11T03:30:00Z")!,
+                                     timeZone: TimeZone(identifier: "America/Los_Angeles")!)
+        XCTAssertEqual(activity.dates.count, 180)
+        XCTAssertEqual(Set(activity.dates).count, 180)
+        XCTAssertEqual(activity.values[169], 42)
+        XCTAssertEqual(activity.columns, 26)
+        XCTAssertEqual(activity.date(at: CGPoint(x: 25, y: 6), pitch: 1), activity.dates.last)
     }
 }

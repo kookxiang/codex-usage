@@ -9,18 +9,30 @@ enum UsageFormat {
     }
     static func countdown(_ date: Date?, now: Date) -> String {
         guard let date else { return "过期时间未知" }
-        let minutes = max(0, Int(date.timeIntervalSince(now) / 60))
-        if date <= now { return "已到期，等待同步" }
-        if minutes >= 1440 { return "还剩 \(minutes / 1440) 天 \(minutes % 1440 / 60) 小时" }
-        if minutes >= 60 { return "还剩 \(minutes / 60) 小时 \(minutes % 60) 分" }
-        return "还剩 \(minutes) 分钟"
+        guard date > now else { return "已到期，等待同步" }
+        return "还剩 " + duration(until: date, now: now)
+    }
+    static func duration(until date: Date, now: Date) -> String {
+        let minutes = Int(date.timeIntervalSince(now) / 60)
+        if minutes >= 1440 {
+            let hours = minutes % 1440 / 60
+            return "\(minutes / 1440) 天" + (hours == 0 ? "" : " \(hours) 小时")
+        }
+        if minutes >= 60 {
+            let rest = minutes % 60
+            return "\(minutes / 60) 小时" + (rest == 0 ? "" : " \(rest) 分")
+        }
+        return minutes > 0 ? "\(minutes) 分钟" : "不到 1 分钟"
+    }
+    static func deadlineMinute(_ date: Date) -> Date {
+        Date(timeIntervalSince1970: ceil(date.timeIntervalSince1970 / 60) * 60)
     }
     static func resetTime(_ signal: ResetSignal, now: Date) -> String? {
+        if let start = signal.accountResetAt { return "新周期始于 " + localDate(start) }
         guard let target = signal.targetAt else { return nil }
         let time: String
         if signal.targetKind == "deadline" {
-            let nextMinute = ceil(target.timeIntervalSince1970 / 60) * 60
-            time = localDate(Date(timeIntervalSince1970: nextMinute)) + " 前"
+            time = localDate(deadlineMinute(target)) + " 前"
         } else {
             time = localDate(target)
         }
