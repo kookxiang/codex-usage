@@ -119,55 +119,9 @@ private struct TokenActivityView: View {
     }
 
     private func heatmap(_ activity: TokenActivity) -> some View {
-        let palette: [Color] = colorScheme == .dark
-            ? [Color.white.opacity(0.09), Color(red: 0.01, green: 0.22, blue: 0.41),
-               Color(red: 0, green: 0.32, blue: 0.59), Color(red: 0, green: 0.55, blue: 1),
-               Color(red: 0.40, green: 0.73, blue: 1)]
-            : [Color.black.opacity(0.08), Color(red: 0.77, green: 0.89, blue: 1),
-               Color(red: 0.48, green: 0.75, blue: 1), Color(red: 0.13, green: 0.53, blue: 0.95),
-               Color(red: 0.02, green: 0.29, blue: 0.65)]
-        let focusIndex = activity.dates.firstIndex { $0 == (hovered ?? selected) }
-        return VStack(spacing: 5) {
-            GeometryReader { geometry in
-                let pitch = geometry.size.width / CGFloat(activity.columns)
-                Canvas { context, _ in
-                    for (index, level) in activity.levels.enumerated() {
-                        let slot = activity.leadingSlots + index
-                        let cell = CGRect(x: CGFloat(slot / 7) * pitch, y: CGFloat(slot % 7) * pitch,
-                                          width: pitch, height: pitch)
-                        let inset = pitch * 0.10
-                        let tile = Path(roundedRect: cell.insetBy(dx: inset, dy: inset), cornerRadius: pitch * 0.24)
-                        context.fill(tile, with: .color(palette[level]))
-                        if index == focusIndex {
-                            context.stroke(tile, with: .color(.primary), lineWidth: 1.5)
-                        }
-                    }
-                }
-                .contentShape(Rectangle())
-                .onContinuousHover { phase in
-                    switch phase {
-                    case .active(let point): hovered = activity.date(at: point, pitch: pitch)
-                    case .ended: hovered = nil
-                    }
-                }
-                .onTapGesture { point in
-                    guard let date = activity.date(at: point, pitch: pitch) else { return }
-                    heatmapFocused = true
-                    selected = selected == date ? nil : date
-                }
-            }
-            .aspectRatio(CGFloat(activity.columns) / 7, contentMode: .fit)
-            GeometryReader { geometry in
-                ForEach(activity.months.indices, id: \.self) { index in
-                    let label = activity.months[index]
-                    // Reserve space for adjacent labels when an edge month has only a few days.
-                    let left = 14 + CGFloat(index) * 30
-                    let right = geometry.size.width - 14 - CGFloat(activity.months.count - 1 - index) * 30
-                    Text("\(label.month)月").font(.caption).foregroundStyle(.secondary)
-                        .position(x: min(right, max(left, geometry.size.width * label.center)), y: 7)
-                }
-            }
-            .frame(height: 14).accessibilityHidden(true)
+        VStack(spacing: 5) {
+            heatmapGrid(activity)
+            monthLabels(activity)
         }
         .focusable()
         .focused($heatmapFocused)
@@ -184,6 +138,64 @@ private struct TokenActivityView: View {
         .accessibilityAdjustableAction { direction in
             moveHeatmap(direction == .increment ? 1 : -1, activity)
         }
+    }
+
+    private func heatmapGrid(_ activity: TokenActivity) -> some View {
+        let palette: [Color] = colorScheme == .dark
+            ? [Color.white.opacity(0.09), Color(red: 0.01, green: 0.22, blue: 0.41),
+               Color(red: 0, green: 0.32, blue: 0.59), Color(red: 0, green: 0.55, blue: 1),
+               Color(red: 0.40, green: 0.73, blue: 1)]
+            : [Color.black.opacity(0.08), Color(red: 0.77, green: 0.89, blue: 1),
+               Color(red: 0.48, green: 0.75, blue: 1), Color(red: 0.13, green: 0.53, blue: 0.95),
+               Color(red: 0.02, green: 0.29, blue: 0.65)]
+        let focusIndex = activity.dates.firstIndex { $0 == (hovered ?? selected) }
+        return GeometryReader { geometry in
+            let pitch = geometry.size.width / CGFloat(activity.columns)
+            Canvas { context, _ in
+                drawTiles(activity, in: &context, pitch: pitch, palette: palette, focusIndex: focusIndex)
+            }
+            .contentShape(Rectangle())
+            .onContinuousHover { phase in
+                switch phase {
+                case .active(let point): hovered = activity.date(at: point, pitch: pitch)
+                case .ended: hovered = nil
+                }
+            }
+            .onTapGesture { point in
+                guard let date = activity.date(at: point, pitch: pitch) else { return }
+                heatmapFocused = true
+                selected = selected == date ? nil : date
+            }
+        }
+        .aspectRatio(CGFloat(activity.columns) / 7, contentMode: .fit)
+    }
+
+    private func drawTiles(_ activity: TokenActivity, in context: inout GraphicsContext,
+                           pitch: CGFloat, palette: [Color], focusIndex: Int?) {
+        let inset = pitch * 0.10
+        for (index, level) in activity.levels.enumerated() {
+            let slot = activity.leadingSlots + index
+            let cell = CGRect(x: CGFloat(slot / 7) * pitch, y: CGFloat(slot % 7) * pitch,
+                              width: pitch, height: pitch)
+            let tile = Path(roundedRect: cell.insetBy(dx: inset, dy: inset), cornerRadius: pitch * 0.24)
+            context.fill(tile, with: .color(palette[level]))
+            if index == focusIndex {
+                context.stroke(tile, with: .color(.primary), lineWidth: 1.5)
+            }
+        }
+    }
+
+    private func monthLabels(_ activity: TokenActivity) -> some View {
+        GeometryReader { geometry in
+            ForEach(activity.months.indices, id: \.self) { index in
+                Text("\(activity.months[index].month)月")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .position(x: activity.monthCenter(at: index, width: geometry.size.width), y: 7)
+            }
+        }
+        .frame(height: 14)
+        .accessibilityHidden(true)
     }
 
     private func moveHeatmap(_ delta: Int, _ activity: TokenActivity) {
@@ -301,6 +313,13 @@ struct TokenActivity {
             guard let value, value > 0, peak > 0 else { return 0 }
             return Int(ceil(sqrt(Double(value) / peak) * 4))
         }
+    }
+
+    func monthCenter(at index: Int, width: CGFloat) -> CGFloat {
+        // Leave room for adjacent labels when an edge month has only a few days.
+        let left: CGFloat = 14 + CGFloat(index) * 30
+        let right: CGFloat = width - 14 - CGFloat(months.count - 1 - index) * 30
+        return min(right, max(left, width * months[index].center))
     }
 
     func date(at point: CGPoint, pitch: CGFloat) -> Date? {
