@@ -15,6 +15,50 @@ struct TokenChartView: View {
     }
 }
 
+private struct UsageUnitPicker: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Binding var showCost: Bool
+    @Namespace private var indicator
+
+    var body: some View {
+        HStack(spacing: 0) {
+            option("Token", cost: false)
+            option("API 估算", cost: true)
+        }
+        .padding(2)
+        .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7))
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: showCost)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("统计单位")
+    }
+
+    private func option(_ title: String, cost: Bool) -> some View {
+        let active = showCost == cost
+        return Button {
+            showCost = cost
+        } label: {
+            Text(title)
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(active ? Color.primary : Color.secondary)
+                .padding(.horizontal, 10)
+                .frame(height: 19)
+                .background {
+                    if active {
+                        RoundedRectangle(cornerRadius: 5)
+                            .fill(.white.opacity(colorScheme == .dark ? 0.14 : 1))
+                            .shadow(color: .black.opacity(0.1), radius: 1, y: 0.5)
+                            .matchedGeometryEffect(id: "selection", in: indicator)
+                    }
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(active ? .isSelected : [])
+        .help(cost ? "本机 API 等价金额（美元）" : "Token 用量")
+    }
+}
+
 private struct TokenActivityView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -53,23 +97,13 @@ private struct TokenActivityView: View {
         let focus = hovered ?? selected
         let local = days.first { $0.date == focus }
         let cost = focus.flatMap { costs[$0] } ?? costs.values.reduce(CostEstimate(models: [:], catalog: pricing), +)
-        return VStack(alignment: .leading, spacing: 10) {
+        return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
-                Menu {
-                    Picker("统计单位", selection: $showCost) {
-                        Text("Token").tag(false)
-                        Text("API 估算").tag(true)
-                    }
-                } label: {
-                    HStack(spacing: 4) {
-                        Text(showCost ? "API 估算" : "Token").font(.headline)
-                        Image(systemName: "chevron.down").font(.caption2).foregroundStyle(.secondary)
-                    }
-                }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                .help("切换 Token 用量和本机 API 等价金额（美元）")
+                UsageUnitPicker(showCost: $showCost).fixedSize()
                 if let activity {
-                    Text(activity.period(for: focus)).font(.callout).foregroundStyle(.secondary)
+                    if let focus {
+                        Text(UsageFormat.day(focus)).font(.callout).foregroundStyle(.secondary)
+                    }
                     Spacer(minLength: 0)
                     Text(activity.amount(for: focus))
                         .font(.system(size: 16, weight: .semibold, design: .rounded))
@@ -109,7 +143,7 @@ private struct TokenActivityView: View {
                         .help("输入 \(counts.input) · 缓存输入 \(counts.cachedInput) · 输出 \(counts.output) · 推理输出 \(counts.reasoningOutput)")
                     }
                     if local.models.isEmpty { Text("该日没有本机模型记录").foregroundStyle(.secondary) }
-                }.font(.body)
+                }.font(.body).padding(.top, 4)
             }
         }
         .onChange(of: activity?.dates.first) {
