@@ -13,7 +13,6 @@ struct ContentView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var model: UsageModel
     var maxHeight: CGFloat
-    var resize: (CGFloat) -> Void
 #if !SWIFT_PACKAGE
     var softwareUpdates: SoftwareUpdates?
 #endif
@@ -46,11 +45,13 @@ struct ContentView: View {
                     RadialGradient(colors: [.mint.opacity(colorScheme == .dark ? 0.12 : 0.10), .clear],
                                    center: .topLeading, startRadius: 0, endRadius: 245)
                 }
+                .ignoresSafeArea()
             }
             .tint(.primary)
             .monospacedDigit()
             .onPreferenceChange(ContentHeight.self) { value in
-                guard abs(contentHeight - value) > 0.5 else { return }; contentHeight = value; resize(min(value + 41, maxHeight))
+                guard abs(contentHeight - value) > 0.5 else { return }
+                contentHeight = value
             }
         }
     }

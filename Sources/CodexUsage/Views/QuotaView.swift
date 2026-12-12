@@ -254,18 +254,25 @@ struct QuotaDeadline: Equatable {
 
     func label(now: Date, clock: Bool) -> String {
         if date <= now && !clock { return "已到期，等待同步" }
-        let time = clock ? UsageFormat.weekdayTime(date) : UsageFormat.duration(until: date, now: now)
+        let event: String
+        let by: Bool
         switch kind {
         case .cycle:
-            return time + (clock ? " 重置" : "后重置")
+            event = "重置"
+            by = false
         case .credit:
-            return clock ? "重置卡 \(time) 到期" : "重置卡还剩 \(time)"
-        case .forecast(let announced, let by):
-            let qualifier = announced ? "预计" : "可能"
-            if by && clock { return qualifier + " " + UsageFormat.weekdayTime(UsageFormat.deadlineMinute(date)) + " 前重置" }
-            if by { return qualifier + " " + time + "内重置" }
-            return qualifier + " " + time + (clock ? " 重置" : "后重置")
+            event = title
+            by = false
+        case .forecast(let announced, let deadline):
+            event = announced ? "预计重置" : "可能重置"
+            by = deadline
         }
+        if clock {
+            let time = UsageFormat.weekdayTime(by ? UsageFormat.deadlineMinute(date) : date)
+            return time + (by ? " 前" : " ") + event
+        }
+        let time = UsageFormat.duration(until: date, now: now, showMinutesWithHours: kind != .credit)
+        return time + (by ? "内" : "后") + event
     }
 }
 

@@ -99,7 +99,8 @@ final class ResetForecastTests: XCTestCase {
 
         let first = deadlines(nil, at: now)
         XCTAssertEqual(first.current?.date, target)
-        XCTAssertTrue(try XCTUnwrap(first.current).label(now: now, clock: true).contains("前重置"))
+        XCTAssertEqual(first.current?.label(now: now, clock: true),
+                       UsageFormat.weekdayTime(UsageFormat.deadlineMinute(target)) + " 前预计重置")
         let second = deadlines(first.next, at: now)
         XCTAssertEqual(second.current?.kind, .credit)
         XCTAssertEqual(second.current?.date, expiry)
@@ -111,6 +112,25 @@ final class ResetForecastTests: XCTestCase {
         let last = deadlines(second.current, at: expiry)
         XCTAssertEqual(last.current?.kind, .cycle)
         XCTAssertNil(last.next)
+    }
+
+    func testDeadlineLabelsPutTimeBeforeTheEvent() {
+        let date = now.addingTimeInterval(18 * 3600 + 23 * 60)
+        let clock = UsageFormat.weekdayTime(date)
+        let credit = QuotaDeadline(kind: .credit, date: date)
+        XCTAssertEqual(credit.label(now: now, clock: false), "18 小时后重置卡到期")
+        XCTAssertEqual(credit.label(now: date.addingTimeInterval(-900), clock: false), "15 分钟后重置卡到期")
+        XCTAssertEqual(credit.label(now: now, clock: true), clock + " 重置卡到期")
+        XCTAssertEqual(UsageFormat.countdown(date, now: now), "还剩 18 小时 23 分")
+
+        let cycle = QuotaDeadline(kind: .cycle, date: date)
+        XCTAssertEqual(cycle.label(now: now, clock: false), "18 小时 23 分后重置")
+        XCTAssertEqual(cycle.label(now: now, clock: true), clock + " 重置")
+        let hint = QuotaDeadline(kind: .forecast(announced: false, by: false), date: date)
+        XCTAssertEqual(hint.label(now: now, clock: false), "18 小时 23 分后可能重置")
+        XCTAssertEqual(hint.label(now: now, clock: true), clock + " 可能重置")
+        let deadline = QuotaDeadline(kind: .forecast(announced: true, by: true), date: date)
+        XCTAssertEqual(deadline.label(now: now, clock: false), "18 小时 23 分内预计重置")
     }
 
     func testNoDeadlineOrOnlyCycleWhenNoEligibleAlternatives() {

@@ -12,14 +12,14 @@ enum UsageFormat {
         guard date > now else { return "已到期，等待同步" }
         return "还剩 " + duration(until: date, now: now)
     }
-    static func duration(until date: Date, now: Date) -> String {
+    static func duration(until date: Date, now: Date, showMinutesWithHours: Bool = true) -> String {
         let minutes = Int(date.timeIntervalSince(now) / 60)
         if minutes >= 1440 {
             let hours = minutes % 1440 / 60
             return "\(minutes / 1440) 天" + (hours == 0 ? "" : " \(hours) 小时")
         }
         if minutes >= 60 {
-            let rest = minutes % 60
+            let rest = showMinutesWithHours ? minutes % 60 : 0
             return "\(minutes / 60) 小时" + (rest == 0 ? "" : " \(rest) 分")
         }
         return minutes > 0 ? "\(minutes) 分钟" : "不到 1 分钟"

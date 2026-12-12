@@ -47,14 +47,13 @@ import Sparkle
         status.button?.imageScaling = .scaleProportionallyDown
         status.button?.title = " —%"; status.button?.toolTip = "Codex 额度"
         popover.behavior = .transient; popover.animates = true
+        popover.hasFullSizeContent = true
         updatePopoverAppearance()
         appearanceObservation = NSApp.observe(\.effectiveAppearance, options: [.new]) { [weak self] _, _ in
             Task { @MainActor in self?.updatePopoverAppearance() }
         }
         let height = (NSScreen.main?.visibleFrame.height ?? 800) - 45
-        var root = ContentView(model: model, maxHeight: height) { [weak self] height in
-            self?.popover.contentSize = NSSize(width: 360, height: height)
-        }
+        var root = ContentView(model: model, maxHeight: height)
 #if !SWIFT_PACKAGE
         if let key = Bundle.main.object(forInfoDictionaryKey: "SUPublicEDKey") as? String,
            Data(base64Encoded: key)?.count == 32 {
@@ -62,8 +61,10 @@ import Sparkle
         }
 #endif
         let host = NSHostingController(rootView: root)
+        // Let the host include the popover's safe area when the content resizes.
         host.sizingOptions = [.preferredContentSize]
-        popover.contentViewController = host; popover.contentSize = NSSize(width: 360, height: 500)
+        popover.contentViewController = host
+        popover.contentSize = host.preferredContentSize
         cancellable = model.$quotas.sink { [weak self] quotas in
             let quota = quotas.first
             self?.status.button?.title = " " + (quota?.remainingPercent.map { "\(Int($0.rounded()))%" } ?? "—%")
