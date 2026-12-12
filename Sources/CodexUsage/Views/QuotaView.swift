@@ -133,7 +133,7 @@ struct QuotaView: View {
         }
         return HStack(spacing: 4) {
             if alert { Image(systemName: "exclamationmark.triangle.fill").accessibilityHidden(true) }
-            Text(message)
+            RollingText(message)
         }
         .font(.system(size: 12, weight: .medium))
         .foregroundStyle(alert ? warning : .secondary)
@@ -224,9 +224,8 @@ private struct QuotaDial: View {
                 }
             }
             VStack(spacing: 1) {
-                Text(value.map { "\($0)%" } ?? "—")
+                RollingText(value.map { "\($0)%" } ?? "—", countsDown: true)
                     .font(.system(size: 23, weight: .bold, design: .rounded))
-                    .contentTransition(.numericText())
                 Text("剩余额度").font(.caption).foregroundStyle(.secondary)
             }
         }
@@ -310,7 +309,7 @@ private struct DeadlineButton: View {
     var body: some View {
         let nextFormat = showsClockTime ? "剩余时间" : deadline.title + "时间"
         Button { showsClockTime.toggle() } label: {
-            Text(deadline.label(now: now, clock: showsClockTime))
+            RollingText(deadline.label(now: now, clock: showsClockTime), countsDown: !showsClockTime)
                 .font(.system(size: 18, weight: .semibold))
                 .lineLimit(1).minimumScaleFactor(0.75)
                 .frame(minHeight: 26)

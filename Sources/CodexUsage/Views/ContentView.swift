@@ -60,7 +60,7 @@ struct ContentView: View {
             Button { showingStatus.toggle() } label: {
                 HStack(spacing: 6) {
                     Circle().fill(statusColor(now: now)).frame(width: 7, height: 7)
-                    Text(status(now: now)).lineLimit(1)
+                    RollingText(status(now: now))
                     Image(systemName: "info.circle")
                 }
                 .font(.callout)
@@ -276,7 +276,6 @@ private struct CreditRow: View {
                     if !isOpen, let first = visible.first {
                         if let expiry = first.expiresAt {
                             CreditExpiryLabel(expiry: expiry)
-                                .id(expiry)
                                 .font(.caption).foregroundStyle(creditColor(first))
                                 .transition(.opacity)
                         } else {
@@ -286,7 +285,8 @@ private struct CreditRow: View {
                         Text(resets == nil ? "等待同步" : "到期详情暂不可用").font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 0)
-                    Text(resets.map { "\($0.availableCount) 张" } ?? "—").font(.body.weight(.medium)).fixedSize()
+                    RollingText(resets.map { "\($0.availableCount) 张" } ?? "—")
+                        .font(.body.weight(.medium)).fixedSize()
                     if canExpand {
                         Image(systemName: "chevron.down")
                             .font(.caption.weight(.semibold))
@@ -313,7 +313,8 @@ private struct CreditRow: View {
                             Text(credit.expiresAt.map(UsageFormat.localDate) ?? "日期未知")
                                 .fontWeight(.medium).foregroundStyle(creditColor(credit))
                             Spacer(minLength: 2)
-                            Text(UsageFormat.countdown(credit.expiresAt, now: now)).foregroundStyle(.secondary)
+                            RollingText(UsageFormat.countdown(credit.expiresAt, now: now), countsDown: true)
+                                .foregroundStyle(.secondary)
                         }
                         .font(.callout).frame(height: 28)
                         .accessibilityElement(children: .combine)
@@ -341,7 +342,6 @@ private struct CreditRow: View {
 }
 
 private struct CreditExpiryLabel: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var now = Date()
     @State private var showsRemaining = false
     let expiry: Date
@@ -350,16 +350,18 @@ private struct CreditExpiryLabel: View {
         let absolute = UsageFormat.localDate(expiry) + " 到期"
         let remaining = UsageFormat.countdown(expiry, now: now)
         let relative = showsRemaining || expiry <= now
-        // Both faces participate in layout so the count and chevron stay put.
+        // Reserve the larger width so the trailing count never moves during a roll.
         ZStack(alignment: .leading) {
-            Text(absolute).modifier(FlipFace(angle: relative ? -180 : 0))
-            Text(remaining).modifier(FlipFace(angle: relative ? 0 : 180))
+            Text(absolute).hidden()
+            Text(remaining).hidden()
         }
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.42), value: relative)
+        .overlay(alignment: .leading) {
+            RollingText(relative ? remaining : absolute, countsDown: relative)
+        }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(absolute + "，" + remaining)
         .help(absolute + " · " + remaining)
-        .task {
+        .task(id: expiry) {
             now = Date()
             showsRemaining = false
             while now < expiry {
@@ -371,17 +373,30 @@ private struct CreditExpiryLabel: View {
     }
 }
 
-private struct FlipFace: ViewModifier, Animatable {
-    var angle: Double
-    var animatableData: Double {
-        get { angle }
-        set { angle = newValue }
+struct RollingText: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private let text: String
+    private let countsDown: Bool
+    private let animated: Bool
+
+    init(_ text: String, countsDown: Bool = false, animated: Bool = true) {
+        self.text = text
+        self.countsDown = countsDown
+        self.animated = animated
     }
 
-    func body(content: Content) -> some View {
-        content
-            .rotation3DEffect(.degrees(angle), axis: (x: 1, y: 0, z: 0), perspective: 0.45)
-            .opacity(abs(angle) < 90 ? 1 : 0)
+    var body: some View {
+        let moves = animated && !reduceMotion
+        // Keep the same Text for digit changes. A new format slides in as a whole.
+        ZStack(alignment: .leading) {
+            Text(text)
+                .contentTransition(moves ? .numericText(countsDown: countsDown) : .identity)
+                .id(text.filter { !$0.isNumber })
+                .transition(moves ? .push(from: .bottom) : .identity)
+        }
+        .lineLimit(1)
+        .clipped()
+        .animation(moves ? .easeInOut(duration: 0.32) : nil, value: text)
     }
 }
 
@@ -417,12 +432,12 @@ private struct ResetMessageRow: View {
                         Text(signal.status)
                             .font(.caption).foregroundStyle(.secondary)
                     }
-                    Text(UsageFormat.resetTime(signal, now: now) ?? "时间待定")
+                    RollingText(UsageFormat.resetTime(signal, now: now) ?? "时间待定")
                         .font(.callout).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
                 if signal.accountResetAt == nil, let score = signal.score {
-                    Text("概率 \(score.formatted())%").font(.callout).fixedSize()
+                    RollingText("概率 \(score.formatted())%").font(.callout).fixedSize()
                 }
                 Image(systemName: "arrow.up.right").font(.caption.weight(.medium))
                     .foregroundStyle(.secondary).frame(width: 12).accessibilityHidden(true)

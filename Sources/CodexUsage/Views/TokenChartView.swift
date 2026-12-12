@@ -94,7 +94,7 @@ private struct TokenActivityView: View {
                     Text(UsageFormat.day(focus)).font(.callout).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
-                Text(activity.amount(for: focus))
+                RollingText(activity.amount(for: focus), animated: hovered == nil)
                     .font(.system(size: 16, weight: .semibold, design: .rounded))
                     .lineLimit(1).minimumScaleFactor(0.7)
                     .help(activity.explanation)
@@ -114,7 +114,7 @@ private struct TokenActivityView: View {
                         HStack {
                             Text(model).lineLimit(1)
                             Spacer()
-                            Text(showCost ? UsageFormat.cost(CostEstimate(models: [model: counts], catalog: pricing)) : UsageFormat.tokens(counts.total))
+                            RollingText(showCost ? UsageFormat.cost(CostEstimate(models: [model: counts], catalog: pricing)) : UsageFormat.tokens(counts.total))
                                 .foregroundStyle(.secondary)
                         }
                         .help("输入 \(counts.input) · 缓存输入 \(counts.cachedInput) · 输出 \(counts.output) · 推理输出 \(counts.reasoningOutput)")
