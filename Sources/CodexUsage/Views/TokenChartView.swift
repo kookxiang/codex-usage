@@ -63,6 +63,7 @@ private struct UsageUnitPicker: View {
 }
 
 private struct TokenActivityView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
     let days: [TokenDay]
     let pricing: PricingCatalog?
@@ -105,7 +106,7 @@ private struct TokenActivityView: View {
                     HStack {
                         Text(hovered != nil && hovered != selected ? "\(UsageFormat.day(selected)) · 本机模型" : "本机模型").font(.caption).foregroundStyle(.secondary)
                         Spacer()
-                        Button { self.selected = nil } label: {
+                        Button { selectDay(nil) } label: {
                             Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary).frame(width: 22, height: 22)
                         }
                         .buttonStyle(.plain).accessibilityLabel("收起模型明细")
@@ -119,12 +120,14 @@ private struct TokenActivityView: View {
                         }
                         .help("输入 \(counts.input) · 缓存输入 \(counts.cachedInput) · 输出 \(counts.output) · 推理输出 \(counts.reasoningOutput)")
                     }
-                }.font(.body).padding(.top, 4)
+                }
+                .font(.body).padding(.top, 4)
+                .transition(.opacity.combined(with: .offset(y: -6)))
             }
         }
         .onChange(of: activity.dates.first) {
             hovered = nil
-            if let selected, !activity.dates.contains(selected) { self.selected = nil }
+            if let selected, !activity.dates.contains(selected) { selectDay(nil) }
         }
     }
 
@@ -140,7 +143,7 @@ private struct TokenActivityView: View {
         .onKeyPress(.rightArrow) { moveHeatmap(7, activity); return .handled }
         .onKeyPress(.upArrow) { moveHeatmap(-1, activity); return .handled }
         .onKeyPress(.downArrow) { moveHeatmap(1, activity); return .handled }
-        .onKeyPress(.escape) { selected = nil; hovered = nil; return .handled }
+        .onKeyPress(.escape) { selectDay(nil); hovered = nil; return .handled }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(showCost ? "本机 API 估算（美元）" : "Token 用量")
         .accessibilityValue(activity.period(for: hovered ?? selected) + "，" + activity.amount(for: hovered ?? selected))
@@ -185,7 +188,7 @@ private struct TokenActivityView: View {
             .onTapGesture { point in
                 guard let date = activity.date(at: point, pitch: pitch) else { return }
                 heatmapFocused = true
-                selected = selected == date ? nil : date
+                selectDay(selected == date ? nil : date)
             }
         }
         .aspectRatio(CGFloat(activity.columns) / 7, contentMode: .fit)
@@ -219,11 +222,17 @@ private struct TokenActivityView: View {
         .accessibilityHidden(true)
     }
 
+    private func selectDay(_ date: Date?) {
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
+            selected = date
+        }
+    }
+
     private func moveHeatmap(_ delta: Int, _ activity: TokenActivity) {
         guard let last = activity.dates.indices.last else { return }
         let index = selected.flatMap { activity.dates.firstIndex(of: $0) } ?? last
         hovered = nil
-        selected = activity.dates[max(0, min(last, index + delta))]
+        selectDay(activity.dates[max(0, min(last, index + delta))])
     }
 }
 

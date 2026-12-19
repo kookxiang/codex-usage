@@ -33,11 +33,15 @@ enum UsageFormat {
     static func deadlineMinute(_ date: Date) -> Date {
         Date(timeIntervalSince1970: ceil(date.timeIntervalSince1970 / 60) * 60)
     }
-    static func resetTime(_ signal: ResetSignal, now: Date) -> String? {
+    static func resetTime(_ signal: ResetSignal, now: Date, relative: Bool = false) -> String? {
         if let start = signal.accountResetAt { return "新周期始于 " + localDate(start) }
         guard let target = signal.targetAt else { return nil }
+        let deadline = signal.targetKind == "deadline"
+        if relative && target > now {
+            return (signal.announced ? "预计 " : "可能在 ") + duration(until: target, now: now) + (deadline ? "内" : "后")
+        }
         let time: String
-        if signal.targetKind == "deadline" {
+        if deadline {
             time = localDate(deadlineMinute(target)) + " 前"
         } else {
             time = localDate(target)

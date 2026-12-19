@@ -254,6 +254,7 @@ final class ResetForecastTests: XCTestCase {
         let card = try XCTUnwrap(forecast.cardSignals(at: now).first)
         XCTAssertEqual(card.id, "next")
         XCTAssertEqual(UsageFormat.resetTime(card, now: now), "预计 " + UsageFormat.localDate(end) + " 前")
+        XCTAssertEqual(UsageFormat.resetTime(card, now: now, relative: true), "预计 23 小时 59 分内")
         XCTAssertEqual(forecast.notificationSignals(at: now).map(\.id), ["next"])
         XCTAssertEqual(forecast.nextDirectReset(after: now, before: end), end.addingTimeInterval(-1))
         landing["member_ids"] = ["next"]
@@ -282,6 +283,7 @@ final class ResetForecastTests: XCTestCase {
         let hint = try XCTUnwrap(forecast.signals.first { $0.kind == .banked })
         XCTAssertEqual(hint.score, 65)
         XCTAssertEqual(UsageFormat.resetTime(hint, now: now), "可能在 " + UsageFormat.localDate(now.addingTimeInterval(60)))
+        XCTAssertEqual(UsageFormat.resetTime(hint, now: now, relative: true), "可能在 1 分钟后")
         XCTAssertEqual(forecast.nextDirectReset(after: now, before: end), target)
         XCTAssertNil(forecast.nextDirectReset(after: now, before: target))
         XCTAssertNil(forecast.nextDirectReset(after: now.addingTimeInterval(1801), before: end))
@@ -305,7 +307,9 @@ final class ResetForecastTests: XCTestCase {
         let first = try XCTUnwrap(initial.cardSignals(at: now).first)
         XCTAssertEqual(first.kind.title, "直接重置")
         XCTAssertEqual(UsageFormat.resetTime(first, now: now), "预计 " + UsageFormat.localDate(target))
+        XCTAssertEqual(UsageFormat.resetTime(first, now: now, relative: true), "预计 10 分钟后")
         XCTAssertEqual(UsageFormat.resetTime(first, now: target), "原定于 " + UsageFormat.localDate(target))
+        XCTAssertEqual(UsageFormat.resetTime(first, now: target, relative: true), "原定于 " + UsageFormat.localDate(target))
 
         // The service reloads its last parsed forecast from disk after a restart.
         let cached = try JSONDecoder().decode(ResetForecast.self, from: JSONEncoder().encode(initial))

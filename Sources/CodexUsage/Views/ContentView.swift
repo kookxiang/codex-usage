@@ -16,7 +16,7 @@ struct ContentView: View {
 #if !SWIFT_PACKAGE
     var softwareUpdates: SoftwareUpdates?
 #endif
-    @State private var contentHeight: CGFloat = 430
+    @State private var contentHeight: CGFloat?
     @State private var showingStatus = false
     var body: some View {
         TimelineView(.periodic(from: .now, by: 60)) { context in
@@ -32,7 +32,7 @@ struct ContentView: View {
                     .background(GeometryReader { g in Color.clear.preference(key: ContentHeight.self, value: g.size.height) })
                 }
                 .scrollIndicators(.hidden)
-                .frame(height: min(contentHeight, maxHeight - 41))
+                .frame(height: min(contentHeight ?? 430, maxHeight - 41))
                 Divider().opacity(0.5)
                 footer(now: context.date).frame(height: 40)
             }
@@ -50,8 +50,13 @@ struct ContentView: View {
             .tint(.primary)
             .monospacedDigit()
             .onPreferenceChange(ContentHeight.self) { value in
-                guard abs(contentHeight - value) > 0.5 else { return }
-                contentHeight = value
+                guard value > 0 else { return }
+                if let contentHeight, abs(contentHeight - value) <= 0.5 { return }
+                // Measurement arrives after the selection animation transaction.
+                let animate = contentHeight != nil && !reduceMotion
+                withAnimation(animate ? .easeInOut(duration: 0.22) : nil) {
+                    contentHeight = value
+                }
             }
         }
     }
@@ -243,7 +248,7 @@ private struct ResetList: View {
                         if resets?.availableCount != 0 || signal.id != signals.first?.id {
                             Divider().padding(.leading, 50).padding(.trailing, 12)
                         }
-                        ResetMessageRow(signal: signal, url: url, now: now)
+                        ResetMessageRow(signal: signal, url: url)
                     }
                 }
             }
@@ -275,9 +280,12 @@ private struct CreditRow: View {
                     Text("重置卡").font(.headline).fixedSize()
                     if !isOpen, let first = visible.first {
                         if let expiry = first.expiresAt {
-                            CreditExpiryLabel(expiry: expiry)
-                                .font(.caption).foregroundStyle(creditColor(first))
-                                .transition(.opacity)
+                            AlternatingTimeLabel(target: expiry) { now in
+                                (UsageFormat.localDate(expiry) + " 到期", UsageFormat.countdown(expiry, now: now))
+                            }
+                            .help(UsageFormat.localDate(expiry) + " 到期 · " + UsageFormat.countdown(expiry, now: now))
+                            .font(.caption).foregroundStyle(creditColor(first))
+                            .transition(.opacity)
                         } else {
                             Text("到期时间未知").font(.caption).foregroundStyle(.secondary)
                         }
@@ -341,15 +349,15 @@ private struct CreditRow: View {
     }
 }
 
-private struct CreditExpiryLabel: View {
+private struct AlternatingTimeLabel: View {
+    let target: Date?
+    let labels: (Date) -> (absolute: String, remaining: String)
     @State private var now = Date()
     @State private var showsRemaining = false
-    let expiry: Date
 
     var body: some View {
-        let absolute = UsageFormat.localDate(expiry) + " 到期"
-        let remaining = UsageFormat.countdown(expiry, now: now)
-        let relative = showsRemaining || expiry <= now
+        let (absolute, remaining) = labels(now)
+        let relative = absolute != remaining && (showsRemaining || target.map { $0 <= now } == true)
         // Reserve the larger width so the trailing count never moves during a roll.
         ZStack(alignment: .leading) {
             Text(absolute).hidden()
@@ -359,12 +367,11 @@ private struct CreditExpiryLabel: View {
             RollingText(relative ? remaining : absolute, countsDown: relative)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(absolute + "，" + remaining)
-        .help(absolute + " · " + remaining)
-        .task(id: expiry) {
+        .accessibilityLabel(absolute == remaining ? absolute : absolute + "，" + remaining)
+        .task(id: target) {
             now = Date()
             showsRemaining = false
-            while now < expiry {
+            while let target, now < target {
                 do { try await Task.sleep(for: .seconds(5)) } catch { return }
                 now = Date()
                 showsRemaining.toggle()
@@ -415,7 +422,6 @@ private struct ResetIcon: View {
 private struct ResetMessageRow: View {
     let signal: ResetSignal
     let url: URL
-    let now: Date
     @State private var hovering = false
 
     var body: some View {
@@ -432,8 +438,11 @@ private struct ResetMessageRow: View {
                         Text(signal.status)
                             .font(.caption).foregroundStyle(.secondary)
                     }
-                    RollingText(UsageFormat.resetTime(signal, now: now) ?? "时间待定")
-                        .font(.callout).foregroundStyle(.secondary)
+                    AlternatingTimeLabel(target: signal.accountResetAt == nil ? signal.targetAt : nil) { now in
+                        let absolute = UsageFormat.resetTime(signal, now: now) ?? "时间待定"
+                        return (absolute, UsageFormat.resetTime(signal, now: now, relative: true) ?? absolute)
+                    }
+                    .font(.callout).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
                 if signal.accountResetAt == nil, let score = signal.score {
