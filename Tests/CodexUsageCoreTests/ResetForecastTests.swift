@@ -72,11 +72,44 @@ final class ResetForecastTests: XCTestCase {
         let local = try resolved(row)
         XCTAssertEqual(local.signals.first?.accountResetAt, start)
         XCTAssertNil(local.nextDirectReset(after: now, before: now.addingTimeInterval(7200)))
+        row["window"] = ["target_kind": "deadline", "target_at": stamp(start.addingTimeInterval(1800))]
+        XCTAssertEqual(try resolved(row).signals.first?.accountResetAt, start)
+        row["window"] = ["target_kind": "deadline", "target_at": stamp(start.addingTimeInterval(1801))]
+        XCTAssertNil(try resolved(row).signals.first?.accountResetAt)
+        row["window"] = ["target_kind": "scheduled", "target_at": stamp(start.addingTimeInterval(61))]
+        XCTAssertNil(try resolved(row).signals.first?.accountResetAt)
+        row["window"] = nil
         row["reset_type"] = "banked"
         XCTAssertNil(try resolved(row).signals.first?.accountResetAt)
         row["reset_type"] = "global"
         row["post"] = ["id": "later", "at": stamp(now), "quote": "Another reset"]
         XCTAssertNil(try resolved(row).signals.first?.accountResetAt)
+    }
+
+    func testEarlierAccountResetKeepsNextDeadlineInCardAndCountdown() throws {
+        let start = now.addingTimeInterval(-6 * 3600)
+        let target = now.addingTimeInterval(11 * 3600)
+        let end = start.addingTimeInterval(604800)
+        let previous = QuotaSnapshot(accountId: "a", windowDuration: 604800, remainingPercent: 20,
+                                     resetsAt: start.addingTimeInterval(5 * 86400), observedAt: start.addingTimeInterval(-180))
+        let current = QuotaSnapshot(accountId: "a", windowDuration: 604800, remainingPercent: 94,
+                                    resetsAt: end, observedAt: now)
+        let row: [String: Any] = [
+            "tweet_id": "next", "at": stamp(now.addingTimeInterval(-14 * 3600)), "summary": "Second reset",
+            "url": "https://x.com/thsottiaux/status/123", "reset_type": "global", "score": ["value": 93],
+            "window": ["target_kind": "deadline", "target_at": stamp(target), "end_at": stamp(target)]
+        ]
+        let json: [String: Any] = ["updated_at": stamp(now), "official_signal": row,
+                                   "reset_outlook": ["display_signal": row]]
+        let forecast = try parse(json).matchingAccountReset(quota: current, history: [previous, current], now: now)
+        let card = try XCTUnwrap(forecast.cardSignals(at: now).first)
+        XCTAssertEqual(card.status, "预告待确认")
+        XCTAssertEqual(UsageFormat.resetTime(card, now: now), "预计 " + UsageFormat.localDate(target) + " 前")
+        XCTAssertEqual(forecast.notificationSignals(at: now).map(\.id), ["next"])
+        let deadlines = QuotaDeadlines(end: end, resets: nil, forecast: forecast, now: now, selection: nil)
+        XCTAssertEqual(deadlines.current?.date, target)
+        XCTAssertEqual(deadlines.current?.label(now: now, clock: false), "11 小时内预计重置")
+        XCTAssertEqual(deadlines.next?.kind, .cycle)
     }
 
     func testDeadlineRotationStartsWithEarliestAndSkipsExpiredEvents() throws {

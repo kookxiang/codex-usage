@@ -53,11 +53,13 @@ public struct ResetForecast: Codable, Equatable {
         guard let quota, quota.limitId == "codex", let start = quota.cycleStart,
               start <= now, let end = quota.resetsAt, now < end,
               quota.remainingPercent != nil, quota.effectiveDate >= start.addingTimeInterval(-60) else { return self }
-        // A deadline can land early. A later scheduled event must not claim an earlier reset.
+        // A deadline may land slightly early. Compare against the cycle boundary, not
+        // the current time, so an unrelated reset cannot claim it as the deadline nears.
         let eligible = allActiveSignals(at: now).filter { signal in
             guard signal.kind == .direct, signal.postedAt <= start else { return false }
-            guard let target = signal.targetAt, signal.targetKind != "deadline" else { return true }
-            return target <= start.addingTimeInterval(60)
+            guard let target = signal.targetAt else { return true }
+            let earlyTolerance: TimeInterval = signal.targetKind == "deadline" ? 30 * 60 : 60
+            return target.timeIntervalSince(start) <= earlyTolerance
         }
         guard let match = eligible.min(by: { lhs, rhs in
             let left = lhs.targetAt.map { abs($0.timeIntervalSince(start)) } ?? .infinity
